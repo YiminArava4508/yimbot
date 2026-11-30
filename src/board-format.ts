@@ -23,6 +23,26 @@ export function repoDisplayName(row: Pick<BoardRow, "pr" | "repo">, codebaseName
   return row.repo.split("/").pop() ?? row.repo;
 }
 
+function repoNameOf(repo: string | undefined, codebaseName: string): string {
+  if (!repo) return codebaseName;
+  return repo.split("/").pop() ?? repo;
+}
+
+// What the PR column reads: the row's PR, or every PR of a grouped row. A
+// merged member greys out while the row is open; past maxWidth the list
+// collapses to the first PR and a +N count.
+export function prCell(row: Pick<BoardRow, "pr" | "prs" | "terminal">, maxWidth = Infinity): string {
+  if (!row.prs?.length) return row.pr != null ? `#${row.pr}` : "";
+  const plain = row.prs.map((p) => `#${p.pr}`).join(" ");
+  if (plain.length > maxWidth) return `#${row.prs[0].pr} +${row.prs.length - 1}`;
+  return row.prs.map((p) => (p.terminal && !row.terminal ? grey(`#${p.pr}`) : `#${p.pr}`)).join(" ");
+}
+
+export function repoCell(row: Pick<BoardRow, "pr" | "repo" | "prs">, codebaseName: string): string {
+  if (!row.prs?.length) return repoDisplayName(row, codebaseName);
+  return row.prs.map((p) => repoNameOf(p.repo, codebaseName)).join(" ");
+}
+
 export function codebaseRepoName(): string {
   return basename(configFromEnv(process.env).codebasePath);
 }

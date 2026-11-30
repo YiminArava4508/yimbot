@@ -1,4 +1,4 @@
-import { cellWidth, codebaseRepoName, dimWhenDone, fmtDuration, grey, repoDisplayName, TYPE_CHIP_COLOR } from "./board-format.ts";
+import { cellWidth, codebaseRepoName, dimWhenDone, fmtDuration, grey, prCell, repoCell, TYPE_CHIP_COLOR } from "./board-format.ts";
 import { STUCK_STATUS, isFlagged, isParentRow, type BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
 import type { OrderEntry } from "./review-order.ts";
@@ -141,7 +141,7 @@ function typeCell(r: BoardRow, words: string[]): string {
 
 function statusCell(row: Pick<BoardRow, "status" | "terminal">): string {
   if (row.terminal) return grey(row.status);
-  const color = STATUS_COLOR[row.status];
+  const color = STATUS_COLOR[row.status.replace(/ \(\+\d+\)$/, "")];
   return color ? `{${color}-fg}${row.status}{/${color}-fg}` : row.status;
 }
 
@@ -158,8 +158,8 @@ export function boardTable(
       statusCell(r),
       typeCell(r, words),
       r.label,
-      r.pr != null ? `#${r.pr}` : "",
-      dimWhenDone(r.terminal, repoDisplayName(r, codebaseName)),
+      prCell(r),
+      dimWhenDone(r.terminal, repoCell(r, codebaseName)),
       r.title ?? "",
       isFlagged(r) ? "{red-fg}⚑{/red-fg}" : "",
       reasonCell(r),

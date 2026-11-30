@@ -45,6 +45,17 @@ test("boardTable renders #N in the PR column and the title", () => {
   assert.equal(body[col("TITLE")], "add column");
 });
 
+test("boardTable emits every PR and repo of a grouped row, and colors its status", () => {
+  const prs = [
+    { pr: 8227, status: "CI failing", terminal: false },
+    { pr: 364, repo: "MatthewsREIS/hyperion-ai", status: "working", terminal: false },
+  ];
+  const [, body] = boardTable([{ row: row({ pr: 8227, prs, status: "CI failing (+1)" }) }], 0, "gemini");
+  assert.equal(body[col("PR")], "#8227 #364");
+  assert.equal(body[col("REPO")], "gemini hyperion-ai");
+  assert.match(body[col("STATUS")], /^\{red-fg\}CI failing \(\+1\)/);
+});
+
 test("boardTable names the row type in the TYPE column and leaves the title bare", () => {
   const [, research, release, plain, pr] = boardTable(
     [

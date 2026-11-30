@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { repoDisplayName, titleCell } from "./board-format.ts";
+import { prCell, repoCell, repoDisplayName, titleCell } from "./board-format.ts";
 
 test("repoDisplayName is blank until the row has a PR", () => {
   assert.equal(repoDisplayName({ pr: undefined, repo: "owner/extra" }, "codebase"), "");
@@ -39,4 +39,34 @@ test("titleCell puts the release chip ahead of a release title", () => {
     titleCell({ key: "ENG-1", title: "Release checklist: flags" }, ["research"]),
     "{yellow-fg}[release]{/yellow-fg} Release checklist: flags",
   );
+});
+
+const EXTRA = "MatthewsREIS/hyperion-ai";
+const two = (second: { terminal: boolean }) => ({
+  pr: 8227,
+  prs: [
+    { pr: 8227, status: "working", terminal: false },
+    { pr: 364, repo: EXTRA, status: second.terminal ? "merged" : "working", terminal: second.terminal },
+  ],
+  terminal: false,
+});
+
+test("prCell renders #N for a row without prs and nothing without a PR", () => {
+  assert.equal(prCell({ pr: 8227, terminal: false }), "#8227");
+  assert.equal(prCell({ terminal: false }), "");
+});
+
+test("prCell lists every PR and collapses to +N when it overflows", () => {
+  assert.equal(prCell(two({ terminal: false })), "#8227 #364");
+  assert.equal(prCell(two({ terminal: false }), 9), "#8227 +1");
+});
+
+test("prCell greys a merged member while the row is still open", () => {
+  assert.equal(prCell(two({ terminal: true })), "#8227 {grey-fg}#364{/grey-fg}");
+});
+
+test("repoCell names each PR's repo in PR order", () => {
+  assert.equal(repoCell({ ...two({ terminal: false }), repo: undefined }, "gemini"), "gemini hyperion-ai");
+  assert.equal(repoCell({ pr: 5 }, "gemini"), "gemini");
+  assert.equal(repoCell({}, "gemini"), "");
 });

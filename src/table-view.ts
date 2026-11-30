@@ -106,7 +106,11 @@ function waitText(r: BoardRow): string {
 export const BOARD_HEADER = ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"];
 
 const TITLE_MAX = 40;
-const FLAG_MARK = "{red-fg}⚑{/red-fg} ";
+export const TITLE_UNCAPPED = 200;
+const TITLE_MIN = 12;
+const TITLE_CAP = 60;
+const REASON_RESERVE = 0;
+const FLAG_MARK = " {red-fg}⚑{/red-fg}";
 
 export const PR_COLUMN = BOARD_HEADER.indexOf("PR");
 
@@ -136,7 +140,7 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 function ticketCell(r: BoardRow): string {
-  return `${isFlagged(r) ? FLAG_MARK : "  "}${tintTicket(r.label, r.key, r.terminal)}`;
+  return `${tintTicket(r.label, r.key, r.terminal)}${isFlagged(r) ? FLAG_MARK : ""}`;
 }
 
 function statusCell(row: Pick<BoardRow, "status" | "terminal">): string {
@@ -150,12 +154,13 @@ export function boardTable(
   now: number = Date.now(),
   codebaseName: string = codebaseRepoName(),
   words: string[] = researchWords(),
+  titleMax: number = TITLE_MAX,
 ): string[][] {
   const body = entries.map(({ row: r }) => {
     const durMs = r.terminal ? r.ts - r.startTs : now - r.startTs;
     return [
       ticketCell(r),
-      titleCell({ key: r.key, title: fitCell(r.title ?? "", TITLE_MAX) }, words),
+      titleCell({ key: r.key, title: fitCell(r.title ?? "", titleMax) }, words),
       statusCell(r),
       prRepoCell(r, codebaseName),
       dimWhenDone(r.terminal, fmtDuration(durMs)),
@@ -170,6 +175,26 @@ export function boardTable(
 // the widest cell in its column across ALL the tables and each pane computes the
 // same maxes, which is what puts the columns on the same offsets. An empty pane
 // still has its header row, so it lines up too.
+// What TITLE may take of a pane: its inner width less the widest other cell in
+// every column (across all panes, as alignTables will pad them) and the one
+// space between columns. REASON is the last column and may run off the edge,
+// so it takes no share.
+export function titleBudget(tables: string[][][], innerWidth: number): number {
+  const titleIdx = BOARD_HEADER.indexOf("TITLE");
+  const reasonIdx = BOARD_HEADER.indexOf("REASON");
+  const widths = BOARD_HEADER.map(() => 0);
+  for (const table of tables) {
+    for (const row of table) {
+      row.forEach((cell, i) => {
+        widths[i] = Math.max(widths[i], cellWidth(cell));
+      });
+    }
+  }
+  const others = widths.reduce((sum, w, i) => (i === titleIdx || i === reasonIdx ? sum : sum + w), 0);
+  const gaps = BOARD_HEADER.length - 1;
+  return Math.min(TITLE_CAP, Math.max(TITLE_MIN, innerWidth - others - gaps - REASON_RESERVE));
+}
+
 export function alignTables(tables: string[][][]): string[][][] {
   const widths: number[] = [];
   for (const table of tables) {

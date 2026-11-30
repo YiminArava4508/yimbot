@@ -7,6 +7,7 @@ import type { BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
 import {
   alignTables,
+  titleBudget,
   applyOrder,
   BOARD_HEADER,
   boardTable,
@@ -115,14 +116,14 @@ test("boardTable greys the repo beside the PR only on a terminal row", () => {
   assert.equal(done[col("PR")], "#1 {grey-fg}terraform-x{/grey-fg}");
 });
 
-test("boardTable puts the flag marker in front of the ticket and pads unflagged rows to match", () => {
+test("boardTable puts the flag marker after the ticket and leaves unflagged rows without padding", () => {
   const [, flagged, plain] = boardTable(
     [{ row: row({ label: "ENG-7", flagged: true, flagReasons: ["manual"] }) }, { row: row({ label: "ENG-7" }) }],
     0,
   );
-  assert.ok(flagged[col("TICKET")].startsWith("{red-fg}⚑{/red-fg} "));
-  assert.ok(plain[col("TICKET")].startsWith("  "));
-  assert.equal(cellWidth(flagged[col("TICKET")]), cellWidth(plain[col("TICKET")]));
+  assert.ok(flagged[col("TICKET")].endsWith(" {red-fg}⚑{/red-fg}"));
+  assert.ok(!plain[col("TICKET")].startsWith(" "));
+  assert.ok(!plain[col("TICKET")].includes("⚑"));
 });
 
 test("boardTable joins the flag reasons in the REASON cell", () => {
@@ -433,6 +434,26 @@ test("needsAttention reads through the grouped (+n) status suffix", () => {
 
 test("boardTable tints the TICKET cell so rows of one ticket match", () => {
   const [, a, b] = boardTable([{ row: row({ key: "ENG-7", label: "ENG-7" }) }, { row: row({ key: `ENG-7@acme/x`, label: "ENG-7" }) }], 0);
-  assert.match(a[col("TICKET")], /^ {2}\{#[0-9a-f]{6}-fg\}ENG-7\{\/#[0-9a-f]{6}-fg\}$/);
+  assert.match(a[col("TICKET")], /^\{#[0-9a-f]{6}-fg\}ENG-7\{\/#[0-9a-f]{6}-fg\}$/);
   assert.equal(a[col("TICKET")], b[col("TICKET")]);
+});
+
+test("titleBudget gives the title what the other columns leave of the pane", () => {
+  const tables = [
+    [["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"], ["  ENG-3938", "x", "working (+1)", "#8227 gemini, #364 hyperion-ai", "6d 22h", ""]],
+    [["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"], ["  ENG-1", "y", "draft pr", "#5 gemini", "1m", ""]],
+  ];
+  const fixed = 10 + 12 + 30 + 6 + 0;
+  assert.equal(titleBudget(tables, 120), 120 - fixed - 5);
+});
+
+test("titleBudget never goes below a readable minimum or above the cap", () => {
+  const tables = [[["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"], ["  ENG-1", "x", "working", "#1 gemini", "1m", ""]]];
+  assert.equal(titleBudget(tables, 20), 12);
+  assert.equal(titleBudget(tables, 400), 60);
+});
+
+test("boardTable fits titles to the given width", () => {
+  const [, body] = boardTable([{ row: row({ title: "a title that is longer than twenty" }) }], 0, "gemini", undefined, 20);
+  assert.ok(cellWidth(body[col("TITLE")]) <= 20);
 });

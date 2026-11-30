@@ -303,6 +303,15 @@ export function readyTargets(row: Pick<BoardRow, "pr" | "repo" | "status" | "prs
   return own.length > 0 ? own : [row.prs[0]];
 }
 
+// The unmerged PRs on the row that target declared Merge-after.
+export function blockedBy(row: Pick<BoardRow, "prs">, target: PrRef): PrRef[] {
+  return (row.prs ?? []).filter(
+    (m) => !m.terminal && target.after?.some((a) => a.pr === m.pr && a.repo === m.repo),
+  );
+}
+
+const prName = (p: PrRef): string => `#${p.pr}${p.repo ? ` (${p.repo.split("/").pop()})` : ""}`;
+
 const prCursor = new Map<string, number>();
 
 // Which PR of a grouped row o opens next: 0, 1, ... wrapping, per row key.
@@ -548,7 +557,13 @@ export async function handleReadyPress(
 ): Promise<void> {
   if (!row) return;
   const all = readyTargets(row);
-  const targets = all.slice(0, 1);
+  const queueable = all.filter((t) => blockedBy(row, t).length === 0);
+  const targets = queueable.slice(0, 1);
+  if (all.length > 0 && targets.length === 0) {
+    const waits = blockedBy(row, all[0]).map(prName).join(", ");
+    setNotice(`{red-fg}${prName(all[0])} waits for ${waits} to merge{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    return;
+  }
   if (targets.length === 0) {
     setNotice("{red-fg}selected row has no PR to queue{/red-fg}", NOTICE_ERROR_TTL_MS);
     return;
@@ -564,7 +579,7 @@ export async function handleReadyPress(
       return;
     }
   }
-  const more = all.length - targets.length;
+  const more = queueable.length - targets.length;
   const hint = more > 0 ? ` (${more} more ready: press r again)` : "";
   setNotice(`{green-fg}${names} ready to merge${hint}{/green-fg}`, NOTICE_TTL_MS);
 }

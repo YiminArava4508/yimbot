@@ -20,7 +20,7 @@ export function parseMergeAfter(body: string, ownRepo?: string): PrDep[] {
 
 // The row member a declared dependency points at. A codebase PR carries no
 // repo on its ref, so a dependency naming the codebase's own slug lands on it.
-function resolve(d: PrDep, prs: PrRef[]): PrRef | undefined {
+export function resolveDep(d: PrDep, prs: PrRef[]): PrRef | undefined {
   const exact = prs.find((p) => p.pr === d.pr && p.repo === d.repo);
   if (exact) return exact;
   if (prs.some((p) => p.repo === d.repo)) return undefined;
@@ -31,7 +31,7 @@ function resolve(d: PrDep, prs: PrRef[]): PrRef | undefined {
 // input order, and a cycle or a dependency outside the row falls back to input order.
 export function orderPrs(prs: PrRef[], deps: Map<string, PrDep[]>): PrRef[] {
   const before = new Map<PrRef, PrRef[]>(
-    prs.map((p) => [p, (deps.get(depKey(p.pr, p.repo)) ?? []).flatMap((d) => resolve(d, prs) ?? [])]),
+    prs.map((p) => [p, (deps.get(depKey(p.pr, p.repo)) ?? []).flatMap((d) => resolveDep(d, prs) ?? [])]),
   );
   const placed = new Set<PrRef>();
   const out: PrRef[] = [];

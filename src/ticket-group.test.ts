@@ -146,3 +146,12 @@ test("PRs are not numbered when no dependency touches the row", () => {
   const [g] = groupTicketRows([plain(), extra()], new Map([[depKey(1), [{ pr: 2 }]]]));
   assert.ok(g.prs?.every((p) => p.order === undefined));
 });
+
+test("a PR that declares Merge-after records the row PRs it must follow", () => {
+  const deps = new Map([[depKey(8227), [{ pr: 364, repo: EXTRA }]]]);
+  const [g] = groupTicketRows([plain(), extra()], deps);
+  const dependent = g.prs!.find((p) => p.pr === 8227)!;
+  const first = g.prs!.find((p) => p.pr === 364)!;
+  assert.deepEqual(dependent.after, [{ pr: 364, repo: EXTRA }]);
+  assert.equal(first.after, undefined);
+});

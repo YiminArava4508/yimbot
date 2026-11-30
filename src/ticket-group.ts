@@ -1,4 +1,4 @@
-import { depKey, orderPrs, type PrDep } from "./pr-order.ts";
+import { depKey, orderPrs, resolveDep, type PrDep } from "./pr-order.ts";
 import { isParentRow, isPrKey, ticketKeyOf, type BoardRow, type PrRef, type Section } from "./events.ts";
 
 export const STATUS_RANK = [
@@ -48,7 +48,14 @@ const touchesRow = (prs: PrRef[], deps: Map<string, PrDep[]>): boolean =>
 
 function numbered(listed: PrRef[], deps: Map<string, PrDep[]>): PrRef[] {
   if (!touchesRow(listed, deps)) return listed;
-  return orderPrs(listed, deps).map((p, i) => ({ ...p, order: i + 1 }));
+  return orderPrs(listed, deps).map((p, i) => {
+    const after = (deps.get(depKey(p.pr, p.repo)) ?? []).flatMap((d) => resolveDep(d, listed) ?? []);
+    return {
+      ...p,
+      order: i + 1,
+      ...(after.length > 0 ? { after: after.map((a) => ({ pr: a.pr, repo: a.repo })) } : {}),
+    };
+  });
 }
 
 function mergeFamily(members: BoardRow[], deps: Map<string, PrDep[]>): BoardRow {

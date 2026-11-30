@@ -23,6 +23,22 @@ export function repoDisplayName(row: Pick<BoardRow, "pr" | "repo">, codebaseName
   return row.repo.split("/").pop() ?? row.repo;
 }
 
+// Colors clear of the status palette (red, yellow, green, grey) so a ticket's tint never reads as a state.
+export const TICKET_PALETTE = ["#5fafff", "#d787ff", "#ff87af", "#5fd7af", "#ffaf5f", "#af87ff", "#87d7d7", "#d7875f"];
+
+export function ticketColor(key: string): string {
+  const ticket = key.split("@")[0];
+  let h = 5381;
+  for (const ch of ticket) h = (h * 33 + ch.charCodeAt(0)) >>> 0;
+  return TICKET_PALETTE[h % TICKET_PALETTE.length];
+}
+
+export function tintTicket(label: string, key: string, terminal: boolean): string {
+  if (terminal || !label) return label;
+  const c = ticketColor(key);
+  return `{${c}-fg}${label}{/${c}-fg}`;
+}
+
 function repoNameOf(repo: string | undefined, codebaseName: string): string {
   if (!repo) return codebaseName;
   return repo.split("/").pop() ?? repo;

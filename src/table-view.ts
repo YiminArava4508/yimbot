@@ -1,4 +1,4 @@
-import { cellWidth, codebaseRepoName, dimWhenDone, fmtDuration, grey, prCell, repoCell, TYPE_CHIP_COLOR } from "./board-format.ts";
+import { cellWidth, codebaseRepoName, dimWhenDone, fmtDuration, grey, prCell, repoCell, tintTicket, TYPE_CHIP_COLOR } from "./board-format.ts";
 import { baseStatus } from "./ticket-group.ts";
 import { STUCK_STATUS, isFlagged, isParentRow, type BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
@@ -158,7 +158,7 @@ export function boardTable(
       dimWhenDone(r.terminal, fmtDuration(durMs)),
       statusCell(r),
       typeCell(r, words),
-      r.label,
+      tintTicket(r.label, r.key, r.terminal),
       prCell(r),
       dimWhenDone(r.terminal, repoCell(r, codebaseName)),
       r.title ?? "",

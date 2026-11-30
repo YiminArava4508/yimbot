@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prCell, repoCell, repoDisplayName, titleCell } from "./board-format.ts";
+import { TICKET_PALETTE, prCell, repoCell, repoDisplayName, ticketColor, tintTicket, titleCell } from "./board-format.ts";
 
 test("repoDisplayName is blank until the row has a PR", () => {
   assert.equal(repoDisplayName({ pr: undefined, repo: "owner/extra" }, "codebase"), "");
@@ -82,4 +82,21 @@ test("prCell numbers the PRs when the row declares an order", () => {
   };
   assert.equal(prCell(row), "1:#364 2:#8227");
   assert.equal(prCell(row, 10), "1:#364 +1");
+});
+
+test("ticketColor is stable per ticket and ignores the repo suffix", () => {
+  assert.equal(ticketColor("ENG-3938"), ticketColor("ENG-3938"));
+  assert.equal(ticketColor("ENG-3938"), ticketColor(`ENG-3938@${EXTRA}`));
+  assert.ok(TICKET_PALETTE.includes(ticketColor("ENG-3938")));
+});
+
+test("ticketColor spreads neighbouring tickets across the palette", () => {
+  const seen = new Set(Array.from({ length: 12 }, (_, i) => ticketColor(`ENG-${3930 + i}`)));
+  assert.ok(seen.size >= 4);
+});
+
+test("tintTicket colors a live row's label and leaves a finished one plain", () => {
+  const c = ticketColor("ENG-1");
+  assert.equal(tintTicket("ENG-1", "ENG-1", false), `{${c}-fg}ENG-1{/${c}-fg}`);
+  assert.equal(tintTicket("ENG-1", "ENG-1", true), "ENG-1");
 });

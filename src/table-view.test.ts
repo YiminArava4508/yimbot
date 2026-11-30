@@ -436,3 +436,9 @@ test("needsAttention reads through the grouped (+n) status suffix", () => {
   assert.equal(needsAttention(row({ status: "needs decision (+1)" })), true);
   assert.equal(needsAttention(row({ status: "working (+1)" })), false);
 });
+
+test("boardTable tints the TICKET cell so rows of one ticket match", () => {
+  const [, a, b] = boardTable([{ row: row({ key: "ENG-7", label: "ENG-7" }) }, { row: row({ key: `ENG-7@acme/x`, label: "ENG-7" }) }], 0);
+  assert.match(a[col("TICKET")], /^\{#[0-9a-f]{6}-fg\}ENG-7\{\/#[0-9a-f]{6}-fg\}$/);
+  assert.equal(a[col("TICKET")], b[col("TICKET")]);
+});

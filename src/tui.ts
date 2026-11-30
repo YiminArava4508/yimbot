@@ -2,6 +2,7 @@
 // neo-blessed ships no types; treat as any at the import boundary.
 import blessed from "neo-blessed";
 import { envOr } from "./env.ts";
+import type { PrDep } from "./pr-order.ts";
 import { groupTicketRows } from "./ticket-group.ts";
 import { bus, filterToLiveRows, isFlagged, isParentRow, readEvents, reduceRows, statusFor, ticketKeyOf, type BoardRow, type PrRef, type YimbotEvent } from "./events.ts";
 import { QUEUE_PANE_WIDTH, queueRows, readQueueState } from "./heavy-queue.ts";
@@ -728,6 +729,7 @@ export function runTui(opts: {
   // Keys of the instance's open PRs: a PR-backed row stays on the board while
   // its PR is open even with no worktree behind it. See filterToLiveRows.
   openPrKeys: () => Set<string>;
+  prDeps: () => Map<string, PrDep[]>;
   // Keys of worktrees whose tmux session is still live: their merged rows
   // render as "working (manual)" instead of aging off the board.
   manualLiveKeys: () => Set<string>;
@@ -919,6 +921,7 @@ export function runTui(opts: {
         opts.liveKeys(),
         opts.openPrKeys(),
       ),
+      opts.prDeps(),
     );
     const parents = currentRows.filter(isParentRow);
     const screenHeight = Number(screen.rows) || 24;

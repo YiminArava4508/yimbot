@@ -1,3 +1,4 @@
+import { depKey, orderPrs, type PrDep } from "./pr-order.ts";
 import { isParentRow, isPrKey, ticketKeyOf, type BoardRow, type PrRef, type Section } from "./events.ts";
 
 export const STATUS_RANK = [
@@ -42,12 +43,21 @@ function pickSection(members: BoardRow[]): Section {
   return pool.find((m) => m.section !== "tasks")?.section ?? "tasks";
 }
 
-function mergeFamily(members: BoardRow[]): BoardRow {
+const touchesRow = (prs: PrRef[], deps: Map<string, PrDep[]>): boolean =>
+  prs.some((p) => (deps.get(depKey(p.pr, p.repo)) ?? []).length > 0);
+
+function numbered(listed: PrRef[], deps: Map<string, PrDep[]>): PrRef[] {
+  if (!touchesRow(listed, deps)) return listed;
+  return orderPrs(listed, deps).map((p, i) => ({ ...p, order: i + 1 }));
+}
+
+function mergeFamily(members: BoardRow[], deps: Map<string, PrDep[]>): BoardRow {
   const primary = primaryOf(members);
   const ordered = [primary, ...members.filter((m) => m !== primary).sort((a, b) => a.startTs - b.startTs)];
-  const prs: PrRef[] = ordered
+  const listed: PrRef[] = ordered
     .filter((m) => m.pr != null)
     .map((m) => ({ pr: m.pr!, repo: m.repo, status: m.status, terminal: m.terminal }));
+  const prs = numbered(listed, deps);
   const top = members.reduce((a, b) => (rankOf(b.status) < rankOf(a.status) ? b : a));
   const differing = members.filter((m) => m.status !== top.status).length;
   const flagReasons = [...new Set(ordered.flatMap((m) => m.flagReasons))];
@@ -68,7 +78,7 @@ function mergeFamily(members: BoardRow[]): BoardRow {
 // Folds a ticket's per-repo rows (the plain `<ticket>` row plus its
 // `<ticket>@<repo>` rows) into one row listing every PR. Single rows, pr:<n>
 // rows and split parents pass through untouched.
-export function groupTicketRows(rows: BoardRow[]): BoardRow[] {
+export function groupTicketRows(rows: BoardRow[], deps: Map<string, PrDep[]> = new Map()): BoardRow[] {
   const families = new Map<string, BoardRow[]>();
   for (const r of rows) {
     if (!groupable(r)) continue;
@@ -86,7 +96,7 @@ export function groupTicketRows(rows: BoardRow[]): BoardRow[] {
     }
     if (emitted.has(k)) continue;
     emitted.add(k);
-    out.push(mergeFamily(members));
+    out.push(mergeFamily(members, deps));
   }
   return out;
 }

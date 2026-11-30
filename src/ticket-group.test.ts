@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardRow } from "./events.ts";
+import { depKey } from "./pr-order.ts";
 import { baseStatus, groupTicketRows } from "./ticket-group.ts";
 
 const EXTRA = "MatthewsREIS/hyperion-ai";
@@ -130,4 +131,18 @@ test("section comes from live members, not a merged one", () => {
     extra({ status: "merged", terminal: true, section: "merge" }),
   ]);
   assert.equal(done.section, "merge");
+});
+
+test("a declared Merge-after reorders the PRs and numbers them", () => {
+  const deps = new Map([[depKey(8227), [{ pr: 364, repo: EXTRA }]]]);
+  const [g] = groupTicketRows([plain(), extra()], deps);
+  assert.deepEqual(g.prs?.map((p) => [p.pr, p.order]), [
+    [364, 1],
+    [8227, 2],
+  ]);
+});
+
+test("PRs are not numbered when no dependency touches the row", () => {
+  const [g] = groupTicketRows([plain(), extra()], new Map([[depKey(1), [{ pr: 2 }]]]));
+  assert.ok(g.prs?.every((p) => p.order === undefined));
 });

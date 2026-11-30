@@ -602,7 +602,7 @@ export function readEvents(path: string = eventsLogPath()): YimbotEvent[] {
 }
 
 // One PR on a ticket row that spans several PRs (see groupTicketRows).
-export type PrRef = { pr: number; repo?: string; status: string; terminal: boolean };
+export type PrRef = { pr: number; repo?: string; status: string; terminal: boolean; order?: number };
 
 export type BoardRow = {
   key: string;

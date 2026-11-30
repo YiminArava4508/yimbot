@@ -70,3 +70,16 @@ test("repoCell names each PR's repo in PR order", () => {
   assert.equal(repoCell({ pr: 5 }, "gemini"), "gemini");
   assert.equal(repoCell({}, "gemini"), "");
 });
+
+test("prCell numbers the PRs when the row declares an order", () => {
+  const row = {
+    pr: 8227,
+    terminal: false,
+    prs: [
+      { pr: 364, repo: EXTRA, status: "working", terminal: false, order: 1 },
+      { pr: 8227, status: "working", terminal: false, order: 2 },
+    ],
+  };
+  assert.equal(prCell(row), "1:#364 2:#8227");
+  assert.equal(prCell(row, 10), "1:#364 +1");
+});

@@ -71,6 +71,15 @@ test("parseOpenPRs keeps only number/headRefName/isDraft", () => {
   assert.deepEqual(prs, [{ number: 4706, headRefName: "eng-948-x", isDraft: false }]);
 });
 
+test("parseOpenPRs reads Merge-after lines from the body, against the PR's own repo for a bare #N", () => {
+  const body = "x\nMerge-after: acme/hyperion-ai#364\nMerge-after: #9";
+  const [pr] = parseOpenPRs(JSON.stringify([{ number: 8227, headRefName: "eng-1-a", isDraft: false, body }]), "acme/gemini");
+  assert.deepEqual(pr.mergeAfter, [
+    { pr: 364, repo: "acme/hyperion-ai" },
+    { pr: 9, repo: "acme/gemini" },
+  ]);
+});
+
 test("listMyOpenPRs requests author=@me open PRs and parses them", async () => {
   const { run, calls } = capturingRunner([
     JSON.stringify([{ number: 1, headRefName: "eng-1-a", isDraft: true }]),

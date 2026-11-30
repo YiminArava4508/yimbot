@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import blessed from "neo-blessed";
-import type { BoardRow } from "./events.ts";
+import type { BoardRow, PrRef } from "./events.ts";
 import { configFromEnv } from "./settings-model.ts";
 import { researchWords, rowType, type TicketType } from "./ticket-type.ts";
 
@@ -33,9 +33,10 @@ function repoNameOf(repo: string | undefined, codebaseName: string): string {
 // collapses to the first PR and a +N count.
 export function prCell(row: Pick<BoardRow, "pr" | "prs" | "terminal">, maxWidth = Infinity): string {
   if (!row.prs?.length) return row.pr != null ? `#${row.pr}` : "";
-  const plain = row.prs.map((p) => `#${p.pr}`).join(" ");
-  if (plain.length > maxWidth) return `#${row.prs[0].pr} +${row.prs.length - 1}`;
-  return row.prs.map((p) => (p.terminal && !row.terminal ? grey(`#${p.pr}`) : `#${p.pr}`)).join(" ");
+  const token = (p: PrRef) => (p.order == null ? `#${p.pr}` : `${p.order}:#${p.pr}`);
+  const plain = row.prs.map(token).join(" ");
+  if (plain.length > maxWidth) return `${token(row.prs[0])} +${row.prs.length - 1}`;
+  return row.prs.map((p) => (p.terminal && !row.terminal ? grey(token(p)) : token(p))).join(" ");
 }
 
 export function repoCell(row: Pick<BoardRow, "pr" | "repo" | "prs">, codebaseName: string): string {

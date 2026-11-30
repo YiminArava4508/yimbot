@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import blessed from "neo-blessed";
 import { TABLE_IDS, isTableId } from "./table-view.ts";
-import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
+import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, nextPrIndex, readyTargets, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
 import { stepFocus, type Card, type Column } from "./kanban.ts";
 import type { BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
@@ -1171,4 +1171,76 @@ test("bootNotice prefers the rollback notice when a stale UPDATED_FROM is also s
   assert.equal(same?.text, "update rolled back: deadbee crashed on boot");
   const diff = bootNotice({ YIMBOT_ROLLED_BACK: "deadbeef123", YIMBOT_UPDATED_FROM: "1111111" }, "2222222", 0);
   assert.equal(diff?.until, NOTICE_ERROR_TTL_MS);
+});
+
+const EXTRA_REPO = "MatthewsREIS/hyperion-ai";
+const multi = (primaryStatus: string, secondStatus: string, over: Partial<BoardRow> = {}) =>
+  row({
+    key: "ENG-3938",
+    label: "ENG-3938",
+    pr: 8227,
+    status: primaryStatus,
+    prs: [
+      { pr: 8227, status: primaryStatus, terminal: false },
+      { pr: 364, repo: EXTRA_REPO, status: secondStatus, terminal: false },
+    ],
+    ...over,
+  });
+
+test("readyTargets returns only the members in ready: r to queue", () => {
+  const r = multi("CI failing (+1)", "ready: r to queue");
+  assert.deepEqual(readyTargets(r).map((p) => p.pr), [364]);
+  const both = multi("ready: r to queue", "ready: r to queue");
+  assert.deepEqual(readyTargets(both).map((p) => p.pr), [8227, 364]);
+});
+
+test("readyTargets falls back to the row's own PR without prs or ready members", () => {
+  assert.deepEqual(readyTargets(row({ pr: 12, repo: "acme/tf" })).map((p) => [p.pr, p.repo]), [[12, "acme/tf"]]);
+  assert.deepEqual(readyTargets(multi("working", "working")).map((p) => p.pr), [8227]);
+});
+
+test("readyRefusal passes a grouped row while any member can still be queued", () => {
+  assert.equal(readyRefusal(multi("ready: merge manually", "ready: r to queue")), undefined);
+  assert.equal(readyRefusal(multi("ready: merge manually", "ready: merge manually")), MANUAL_MERGE_NOTICE);
+});
+
+test("handleReadyPress queues every target with its own row key and posts one notice", async () => {
+  const calls: [number, string, string | undefined][] = [];
+  const notices: string[] = [];
+  await handleReadyPress(
+    multi("ready: r to queue", "ready: r to queue"),
+    (pr, key, _label, repo) => {
+      calls.push([pr, key, repo]);
+      return Promise.resolve();
+    },
+    (text) => notices.push(text),
+  );
+  assert.deepEqual(calls, [
+    [8227, "ENG-3938", undefined],
+    [364, `ENG-3938@${EXTRA_REPO}`, EXTRA_REPO],
+  ]);
+  assert.match(notices[0], /#8227 #364/);
+  assert.match(notices[notices.length - 1], /#8227 #364 ready to merge/);
+});
+
+test("nextPrIndex cycles per key and wraps", () => {
+  assert.deepEqual([nextPrIndex("a", 2), nextPrIndex("a", 2), nextPrIndex("a", 2)], [0, 1, 0]);
+  assert.equal(nextPrIndex("b", 2), 0);
+  assert.equal(nextPrIndex("c", 1), 0);
+  assert.equal(nextPrIndex("c", 1), 0);
+});
+
+test("handleOpenPr opens the cycled PR with its repo", async () => {
+  const opened: [number, string | undefined][] = [];
+  const open = (pr: number, repo?: string) => {
+    opened.push([pr, repo]);
+    return Promise.resolve();
+  };
+  const r = multi("working", "working", { key: "ENG-CYCLE" });
+  await handleOpenPr(r, open, () => {});
+  await handleOpenPr(r, open, () => {});
+  assert.deepEqual(opened, [
+    [8227, undefined],
+    [364, EXTRA_REPO],
+  ]);
 });

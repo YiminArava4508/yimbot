@@ -2,7 +2,7 @@
 // neo-blessed ships no types; treat as any at the import boundary.
 import blessed from "neo-blessed";
 import { envOr } from "./env.ts";
-import { bus, filterToLiveRows, isFlagged, isParentRow, readEvents, reduceRows, statusFor, type BoardRow, type YimbotEvent } from "./events.ts";
+import { bus, filterToLiveRows, isFlagged, isParentRow, readEvents, reduceRows, statusFor, ticketKeyOf, type BoardRow, type PrRef, type YimbotEvent } from "./events.ts";
 import { QUEUE_PANE_WIDTH, queueRows, readQueueState } from "./heavy-queue.ts";
 import type { Mode } from "./mode.ts";
 import type { LastUpdate } from "./last-update.ts";
@@ -281,10 +281,36 @@ export const MANUAL_MERGE_NOTICE = "{red-fg}no merge queue in this repo: merge i
 
 // r on top of prActionRefusal: the ready label queues nothing in a repo
 // without a merge queue.
-export function readyRefusal(row: Pick<BoardRow, "status">): string | undefined {
+export function readyRefusal(row: Pick<BoardRow, "status" | "prs">): string | undefined {
   const refusal = prActionRefusal(row);
   if (refusal) return refusal;
-  return row.status === statusFor("ready_manual")?.status ? MANUAL_MERGE_NOTICE : undefined;
+  const manual = statusFor("ready_manual")?.status;
+  if (row.prs?.length) return row.prs.every((p) => p.status === manual) ? MANUAL_MERGE_NOTICE : undefined;
+  return row.status === manual ? MANUAL_MERGE_NOTICE : undefined;
+}
+
+// The PRs r queues: a grouped row's members waiting on the label, else the
+// row's own PR (r stays the operator's unconditional escape hatch).
+export function readyTargets(row: Pick<BoardRow, "pr" | "repo" | "status" | "prs">): PrRef[] {
+  const own: PrRef[] = row.pr != null ? [{ pr: row.pr, repo: row.repo, status: row.status, terminal: false }] : [];
+  if (!row.prs?.length) return own;
+  const waiting = statusFor("ready_unqueued")?.status;
+  const ready = row.prs.filter((p) => p.status === waiting);
+  return ready.length > 0 ? ready : own;
+}
+
+const prCursor = new Map<string, number>();
+
+// Which PR of a grouped row o opens next: 0, 1, ... wrapping, per row key.
+export function nextPrIndex(key: string, count: number): number {
+  const i = (prCursor.get(key) ?? 0) % Math.max(count, 1);
+  prCursor.set(key, i + 1);
+  return i;
+}
+
+function memberKey(row: Pick<BoardRow, "key">, repo?: string): string {
+  const ticket = ticketKeyOf(row.key);
+  return repo ? `${ticket}@${repo}` : ticket;
 }
 
 export const NO_CARD_NOTICE = "{red-fg}no ticket selected{/red-fg}";
@@ -510,18 +536,23 @@ export async function handleReadyPress(
   setNotice: (text: string, ttlMs: number) => void,
 ): Promise<void> {
   if (!row) return;
-  if (row.pr == null) {
+  const targets = readyTargets(row);
+  if (targets.length === 0) {
     setNotice("{red-fg}selected row has no PR to queue{/red-fg}", NOTICE_ERROR_TTL_MS);
     return;
   }
-  setNotice(`queueing #${row.pr} to merge…`, NOTICE_TTL_MS);
-  try {
-    await addReady(row.pr, row.key, row.label, row.repo);
-    setNotice(`{green-fg}#${row.pr} ready to merge{/green-fg}`, NOTICE_TTL_MS);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    setNotice(`{red-fg}queueing #${row.pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
+  const names = targets.map((t) => `#${t.pr}`).join(" ");
+  setNotice(`queueing ${names} to merge…`, NOTICE_TTL_MS);
+  for (const t of targets) {
+    try {
+      await addReady(t.pr, row.prs ? memberKey(row, t.repo) : row.key, row.label, t.repo);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setNotice(`{red-fg}queueing #${t.pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
+      return;
+    }
   }
+  setNotice(`{green-fg}${names} ready to merge{/green-fg}`, NOTICE_TTL_MS);
 }
 
 export async function handleOpenPr(
@@ -529,12 +560,14 @@ export async function handleOpenPr(
   openPr: (pr: number, repo?: string) => Promise<void>,
   setNotice: (text: string, ttlMs: number) => void,
 ): Promise<void> {
-  if (row.pr == null) return;
+  const target = row.prs && row.prs.length > 1 ? row.prs[nextPrIndex(row.key, row.prs.length)] : undefined;
+  const pr = target?.pr ?? row.pr;
+  if (pr == null) return;
   try {
-    await openPr(row.pr, row.repo);
+    await openPr(pr, target ? target.repo : row.repo);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    setNotice(`{red-fg}opening #${row.pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    setNotice(`{red-fg}opening #${pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
   }
 }
 

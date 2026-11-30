@@ -58,6 +58,14 @@ export function prCell(row: Pick<BoardRow, "pr" | "prs" | "terminal">, maxWidth 
   return row.prs.map((p) => (p.terminal && !row.terminal ? grey(token(p)) : token(p))).join(" ");
 }
 
+// The table's PR cell: the number for one PR, "N PRs" for several. The detail
+// modal (i) lists them.
+export function prCountCell(row: Pick<BoardRow, "pr" | "prs">): string {
+  if (row.prs && row.prs.length > 1) return `${row.prs.length} PRs`;
+  const only = row.prs?.[0]?.pr ?? row.pr;
+  return only != null ? `#${only}` : "";
+}
+
 export type PrDetail = {
   pr: number;
   repo: string | undefined;

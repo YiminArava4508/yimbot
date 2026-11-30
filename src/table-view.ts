@@ -1,4 +1,4 @@
-import { cellWidth, codebaseRepoName, dimWhenDone, fitCell, fmtDuration, grey, prCell, tintTicket, titleCell } from "./board-format.ts";
+import { cellWidth, codebaseRepoName, dimWhenDone, fitCell, fmtDuration, grey, prCountCell, tintTicket, titleCell } from "./board-format.ts";
 import { baseStatus } from "./ticket-group.ts";
 import { STUCK_STATUS, isFlagged, isParentRow, type BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
@@ -106,7 +106,6 @@ function waitText(r: BoardRow): string {
 export const BOARD_HEADER = ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"];
 
 const TITLE_MAX = 40;
-const PR_CELL_MAX = 16;
 export const TITLE_UNCAPPED = 200;
 // Blessed adds this many spaces to every column plus one separator, so a gap is COLUMN_PAD + 1.
 export const COLUMN_PAD = 1;
@@ -171,7 +170,7 @@ export function boardTable(
       ticketCell(r),
       titleFitted(r, titleMax, words),
       statusCell(r),
-      prCell(r, PR_CELL_MAX),
+      prCountCell(r),
       dimWhenDone(r.terminal, fmtDuration(durMs)),
       reasonCell(r),
     ];

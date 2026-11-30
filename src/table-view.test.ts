@@ -45,13 +45,13 @@ test("boardTable shows the PR number and the title", () => {
   assert.equal(body[col("TITLE")], "add column");
 });
 
-test("boardTable lists every PR number of a grouped row and colors its status", () => {
+test("boardTable counts the PRs of a grouped row and colors its status", () => {
   const prs = [
     { pr: 8227, status: "CI failing", terminal: false },
     { pr: 364, repo: "MatthewsREIS/hyperion-ai", status: "working", terminal: false },
   ];
   const [, body] = boardTable([{ row: row({ pr: 8227, prs, status: "CI failing (+1)" }) }], 0, "gemini");
-  assert.equal(body[col("PR")], "#8227 #364");
+  assert.equal(body[col("PR")], "2 PRs");
   assert.match(body[col("STATUS")], /^\{red-fg\}CI failing \(\+1\)/);
 });
 

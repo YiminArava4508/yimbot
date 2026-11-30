@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fmtDuration, TICKET_PALETTE, prCell, prDetails, repoCell, repoDisplayName, ticketColor, tintTicket, titleCell } from "./board-format.ts";
+import { fmtDuration, TICKET_PALETTE, prCell, prCountCell, prDetails, repoCell, repoDisplayName, ticketColor, tintTicket, titleCell } from "./board-format.ts";
 
 test("repoDisplayName is blank until the row has a PR", () => {
   assert.equal(repoDisplayName({ pr: undefined, repo: "owner/extra" }, "codebase"), "");
@@ -128,4 +128,13 @@ test("prDetails reads a single-PR row without order or notes", () => {
     { pr: 5, repo: undefined, repoName: "gemini", status: "working", order: "", note: "" },
   ]);
   assert.deepEqual(prDetails({ status: "working", terminal: false }, "gemini"), []);
+});
+
+test("prCountCell shows the number for one PR and the count for several", () => {
+  assert.equal(prCountCell({ pr: 8227 }), "#8227");
+  assert.equal(prCountCell({}), "");
+  const prs = (n: number) => Array.from({ length: n }, (_, i) => ({ pr: i + 1, status: "working", terminal: false }));
+  assert.equal(prCountCell({ pr: 1, prs: prs(2) }), "2 PRs");
+  assert.equal(prCountCell({ pr: 1, prs: prs(3) }), "3 PRs");
+  assert.equal(prCountCell({ pr: 1, prs: prs(1) }), "#1");
 });

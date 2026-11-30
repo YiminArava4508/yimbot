@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TICKET_PALETTE, prCell, repoCell, repoDisplayName, ticketColor, tintTicket, titleCell } from "./board-format.ts";
+import { fmtDuration, TICKET_PALETTE, prCell, prRepoCell, repoCell, repoDisplayName, ticketColor, tintTicket, titleCell } from "./board-format.ts";
 
 test("repoDisplayName is blank until the row has a PR", () => {
   assert.equal(repoDisplayName({ pr: undefined, repo: "owner/extra" }, "codebase"), "");
@@ -99,4 +99,35 @@ test("tintTicket colors a live row's label and leaves a finished one plain", () 
   const c = ticketColor("ENG-1");
   assert.equal(tintTicket("ENG-1", "ENG-1", false), `{${c}-fg}ENG-1{/${c}-fg}`);
   assert.equal(tintTicket("ENG-1", "ENG-1", true), "ENG-1");
+});
+
+test("prRepoCell pairs each PR with its repo and numbers them when ordered", () => {
+  const row = {
+    pr: 8227,
+    terminal: false,
+    prs: [
+      { pr: 364, repo: EXTRA, status: "working", terminal: false, order: 1 },
+      { pr: 8227, status: "working", terminal: false, order: 2 },
+    ],
+  };
+  assert.equal(prRepoCell(row, "gemini"), "1:#364 hyperion-ai, 2:#8227 gemini");
+  assert.equal(prRepoCell(row, "gemini", 24), "1:#364 hyperion-ai +1");
+});
+
+test("prRepoCell greys a merged member while the row is open", () => {
+  const row = {
+    pr: 8227,
+    terminal: false,
+    prs: [
+      { pr: 8227, status: "working", terminal: false },
+      { pr: 364, repo: EXTRA, status: "merged", terminal: true },
+    ],
+  };
+  assert.equal(prRepoCell(row, "gemini"), "#8227 gemini, {grey-fg}#364 hyperion-ai{/grey-fg}");
+});
+
+test("fmtDuration reads in days once past 24h", () => {
+  assert.equal(fmtDuration(23 * 3_600_000), "23h");
+  assert.equal(fmtDuration((6 * 24 + 22) * 3_600_000 + 28 * 60_000), "6d 22h");
+  assert.equal(fmtDuration(2 * 24 * 3_600_000), "2d");
 });

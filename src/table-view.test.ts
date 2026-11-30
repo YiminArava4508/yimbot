@@ -33,30 +33,27 @@ const row = (over: Partial<BoardRow>): BoardRow => ({
 const col = (name: string): number => BOARD_HEADER.indexOf(name);
 
 test("every pane shares one header, in one order", () => {
-  assert.deepEqual(BOARD_HEADER, [
-    "DUR", "STATUS", "TYPE", "TICKET", "PR", "REPO", "TITLE", "FLAG", "REASON",
-  ]);
+  assert.deepEqual(BOARD_HEADER, ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"]);
   assert.deepEqual(boardTable([])[0], BOARD_HEADER);
 });
 
-test("boardTable renders #N in the PR column and the title", () => {
-  const [, body] = boardTable([{ row: row({ pr: 481, title: "add column" }) }], 0);
-  assert.equal(body[col("PR")], "#481");
+test("boardTable pairs the PR with its repo and shows the title", () => {
+  const [, body] = boardTable([{ row: row({ pr: 481, title: "add column" }) }], 0, "gemini");
+  assert.equal(body[col("PR")], "#481 gemini");
   assert.equal(body[col("TITLE")], "add column");
 });
 
-test("boardTable emits every PR and repo of a grouped row, and colors its status", () => {
+test("boardTable pairs every PR of a grouped row with its repo, in order, and colors its status", () => {
   const prs = [
     { pr: 8227, status: "CI failing", terminal: false },
     { pr: 364, repo: "MatthewsREIS/hyperion-ai", status: "working", terminal: false },
   ];
   const [, body] = boardTable([{ row: row({ pr: 8227, prs, status: "CI failing (+1)" }) }], 0, "gemini");
-  assert.equal(body[col("PR")], "#8227 #364");
-  assert.equal(body[col("REPO")], "gemini hyperion-ai");
+  assert.equal(body[col("PR")], "#8227 gemini, #364 hyperion-ai");
   assert.match(body[col("STATUS")], /^\{red-fg\}CI failing \(\+1\)/);
 });
 
-test("boardTable names the row type in the TYPE column and leaves the title bare", () => {
+test("boardTable chips a typed row's title and leaves a code row's title bare", () => {
   const [, research, release, plain, pr] = boardTable(
     [
       { row: row({ title: "Decide retention for exports" }) },
@@ -66,18 +63,17 @@ test("boardTable names the row type in the TYPE column and leaves the title bare
     ],
     0,
   );
-  assert.equal(research[col("TYPE")], "{magenta-fg}research{/magenta-fg}");
-  assert.equal(research[col("TITLE")], "Decide retention for exports");
-  assert.equal(release[col("TYPE")], "{yellow-fg}release{/yellow-fg}");
-  assert.equal(plain[col("TYPE")], "code");
+  assert.equal(research[col("TITLE")], "{magenta-fg}[research]{/magenta-fg} Decide retention for exports");
+  assert.equal(release[col("TITLE")], "{yellow-fg}[release]{/yellow-fg} Release checklist: flags");
   assert.equal(plain[col("TITLE")], "add column");
-  assert.equal(pr[col("TYPE")], "{cyan-fg}pr{/cyan-fg}");
-  assert.equal(pr[col("TITLE")], "test extract coverage");
+  assert.equal(pr[col("TITLE")], "{cyan-fg}[pr]{/cyan-fg} test extract coverage");
 });
 
-test("boardTable greys the TYPE of a terminal row", () => {
-  const [, body] = boardTable([{ row: row({ terminal: true, title: "add column" }) }], 0);
-  assert.equal(body[col("TYPE")], "{grey-fg}code{/grey-fg}");
+test("boardTable truncates a long title so it cannot push the other columns off the pane", () => {
+  const long = "a very long ticket title that keeps going well past any reasonable column width";
+  const [, body] = boardTable([{ row: row({ title: long }) }], 0);
+  assert.ok(cellWidth(body[col("TITLE")]) <= 40);
+  assert.ok(body[col("TITLE")].endsWith("…"));
 });
 
 test("columnAt maps an x offset onto the listtable's columns, gaps included", () => {
@@ -93,18 +89,13 @@ test("columnAt maps an x offset onto the listtable's columns, gaps included", ()
   assert.equal(columnAt(maxes, -1), -1);
 });
 
-test("boardTable fills REPO from the extra repo slug name, the codebase name for codebase PRs, blank without a PR", () => {
+test("boardTable names the repo beside the PR: the slug name for an extra repo, the codebase name otherwise, nothing without a PR", () => {
   const extra = boardTable([{ row: row({ pr: 1507, repo: "acme/terraform-x" }) }], 0, "gemini")[1];
-  assert.equal(extra[col("REPO")], "terraform-x");
+  assert.equal(extra[col("PR")], "#1507 terraform-x");
   const codebase = boardTable([{ row: row({ pr: 5970 }) }], 0, "gemini")[1];
-  assert.equal(codebase[col("REPO")], "gemini");
+  assert.equal(codebase[col("PR")], "#5970 gemini");
   const none = boardTable([{ row: row({}) }], 0, "gemini")[1];
-  assert.equal(none[col("REPO")], "");
-});
-
-test("boardTable leaves the PR cell blank when pr is absent", () => {
-  const [, body] = boardTable([{ row: row({}) }], 0);
-  assert.equal(body[col("PR")], "");
+  assert.equal(none[col("PR")], "");
 });
 
 test("boardTable DUR uses now - startTs for an active row", () => {
@@ -117,18 +108,21 @@ test("boardTable DUR is frozen at ts - startTs for a terminal row", () => {
   assert.equal(body[col("DUR")], "{grey-fg}1m{/grey-fg}");
 });
 
-test("boardTable greys REPO only on a terminal row", () => {
+test("boardTable greys the repo beside the PR only on a terminal row", () => {
   const live = boardTable([{ row: row({ pr: 1, repo: "acme/terraform-x" }) }], 0, "gemini")[1];
-  assert.equal(live[col("REPO")], "terraform-x");
+  assert.equal(live[col("PR")], "#1 terraform-x");
   const done = boardTable([{ row: row({ pr: 1, repo: "acme/terraform-x", terminal: true }) }], 0, "gemini")[1];
-  assert.equal(done[col("REPO")], "{grey-fg}terraform-x{/grey-fg}");
+  assert.equal(done[col("PR")], "#1 {grey-fg}terraform-x{/grey-fg}");
 });
 
-test("boardTable marks a flagged row and leaves others blank", () => {
-  const [, flagged] = boardTable([{ row: row({ flagged: true, flagReasons: ["manual"] }) }], 0);
-  assert.equal(flagged[col("FLAG")], "{red-fg}⚑{/red-fg}");
-  const [, plain] = boardTable([{ row: row({}) }], 0);
-  assert.equal(plain[col("FLAG")], "");
+test("boardTable puts the flag marker in front of the ticket and pads unflagged rows to match", () => {
+  const [, flagged, plain] = boardTable(
+    [{ row: row({ label: "ENG-7", flagged: true, flagReasons: ["manual"] }) }, { row: row({ label: "ENG-7" }) }],
+    0,
+  );
+  assert.ok(flagged[col("TICKET")].startsWith("{red-fg}⚑{/red-fg} "));
+  assert.ok(plain[col("TICKET")].startsWith("  "));
+  assert.equal(cellWidth(flagged[col("TICKET")]), cellWidth(plain[col("TICKET")]));
 });
 
 test("boardTable joins the flag reasons in the REASON cell", () => {
@@ -439,6 +433,6 @@ test("needsAttention reads through the grouped (+n) status suffix", () => {
 
 test("boardTable tints the TICKET cell so rows of one ticket match", () => {
   const [, a, b] = boardTable([{ row: row({ key: "ENG-7", label: "ENG-7" }) }, { row: row({ key: `ENG-7@acme/x`, label: "ENG-7" }) }], 0);
-  assert.match(a[col("TICKET")], /^\{#[0-9a-f]{6}-fg\}ENG-7\{\/#[0-9a-f]{6}-fg\}$/);
+  assert.match(a[col("TICKET")], /^ {2}\{#[0-9a-f]{6}-fg\}ENG-7\{\/#[0-9a-f]{6}-fg\}$/);
   assert.equal(a[col("TICKET")], b[col("TICKET")]);
 });

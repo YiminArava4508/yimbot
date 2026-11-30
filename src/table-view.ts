@@ -1,9 +1,9 @@
-import { cellWidth, codebaseRepoName, dimWhenDone, fmtDuration, grey, prCell, repoCell, tintTicket, TYPE_CHIP_COLOR } from "./board-format.ts";
+import { cellWidth, codebaseRepoName, dimWhenDone, fitCell, fmtDuration, grey, prRepoCell, tintTicket, titleCell } from "./board-format.ts";
 import { baseStatus } from "./ticket-group.ts";
 import { STUCK_STATUS, isFlagged, isParentRow, type BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
 import type { OrderEntry } from "./review-order.ts";
-import { researchWords, rowType } from "./ticket-type.ts";
+import { researchWords } from "./ticket-type.ts";
 
 export type TableId = "attention" | "tasks" | "review" | "merge";
 
@@ -103,7 +103,10 @@ function waitText(r: BoardRow): string {
   return `waiting on ${prs} to land${r.waitingNote ? ` (${r.waitingNote})` : ""}`;
 }
 
-export const BOARD_HEADER = ["DUR", "STATUS", "TYPE", "TICKET", "PR", "REPO", "TITLE", "FLAG", "REASON"];
+export const BOARD_HEADER = ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"];
+
+const TITLE_MAX = 40;
+const FLAG_MARK = "{red-fg}⚑{/red-fg} ";
 
 export const PR_COLUMN = BOARD_HEADER.indexOf("PR");
 
@@ -132,12 +135,8 @@ const STATUS_COLOR: Record<string, string> = {
   "tracker ticket": "yellow",
 };
 
-function typeCell(r: BoardRow, words: string[]): string {
-  const type = rowType(r, words);
-  if (r.terminal) return grey(type ?? "code");
-  if (!type) return "code";
-  const color = TYPE_CHIP_COLOR[type];
-  return `{${color}-fg}${type}{/${color}-fg}`;
+function ticketCell(r: BoardRow): string {
+  return `${isFlagged(r) ? FLAG_MARK : "  "}${tintTicket(r.label, r.key, r.terminal)}`;
 }
 
 function statusCell(row: Pick<BoardRow, "status" | "terminal">): string {
@@ -155,14 +154,11 @@ export function boardTable(
   const body = entries.map(({ row: r }) => {
     const durMs = r.terminal ? r.ts - r.startTs : now - r.startTs;
     return [
-      dimWhenDone(r.terminal, fmtDuration(durMs)),
+      ticketCell(r),
+      titleCell({ key: r.key, title: fitCell(r.title ?? "", TITLE_MAX) }, words),
       statusCell(r),
-      typeCell(r, words),
-      tintTicket(r.label, r.key, r.terminal),
-      prCell(r),
-      dimWhenDone(r.terminal, repoCell(r, codebaseName)),
-      r.title ?? "",
-      isFlagged(r) ? "{red-fg}⚑{/red-fg}" : "",
+      prRepoCell(r, codebaseName),
+      dimWhenDone(r.terminal, fmtDuration(durMs)),
       reasonCell(r),
     ];
   });

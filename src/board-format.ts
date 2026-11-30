@@ -11,7 +11,10 @@ export function fmtDuration(ms: number): string {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   const rm = m % 60;
-  return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
+  if (h < 24) return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const rh = h % 24;
+  return rh > 0 ? `${d}d ${rh}h` : `${d}d`;
 }
 
 // What the REPO column reads: nothing until the row has a PR, the codebase
@@ -53,6 +56,32 @@ export function prCell(row: Pick<BoardRow, "pr" | "prs" | "terminal">, maxWidth 
   const plain = row.prs.map(token).join(" ");
   if (plain.length > maxWidth) return `${token(row.prs[0])} +${row.prs.length - 1}`;
   return row.prs.map((p) => (p.terminal && !row.terminal ? grey(token(p)) : token(p))).join(" ");
+}
+
+// The table's PR cell: each PR paired with its repo, e.g. "#8227 gemini, #364 hyperion-ai",
+// numbered when the row declares an order. A merged member greys while the row
+// is open; past maxWidth the list collapses to the first pair and a +N count.
+export function prRepoCell(
+  row: Pick<BoardRow, "pr" | "repo" | "prs" | "terminal">,
+  codebaseName: string,
+  maxWidth = Infinity,
+): string {
+  const members: PrRef[] = row.prs?.length
+    ? row.prs
+    : row.pr != null
+      ? [{ pr: row.pr, repo: row.repo, status: "", terminal: false }]
+      : [];
+  if (members.length === 0) return "";
+  const token = (p: PrRef) => (p.order == null ? `#${p.pr}` : `${p.order}:#${p.pr}`);
+  const repoName = (p: PrRef) => repoNameOf(p.repo, codebaseName);
+  const plain = members.map((p) => `${token(p)} ${repoName(p)}`);
+  if (plain.join(", ").length > maxWidth) return `${plain[0]} +${members.length - 1}`;
+  return members
+    .map((p) => {
+      if (p.terminal && !row.terminal) return grey(`${token(p)} ${repoName(p)}`);
+      return `${token(p)} ${dimWhenDone(row.terminal, repoName(p))}`;
+    })
+    .join(", ");
 }
 
 export function repoCell(row: Pick<BoardRow, "pr" | "repo" | "prs">, codebaseName: string): string {

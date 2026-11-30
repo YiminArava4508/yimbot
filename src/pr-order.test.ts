@@ -49,3 +49,9 @@ test("orderPrs resolves a dependency on the codebase PR named by its slug", () =
   const deps = new Map([[depKey(364, "acme/hyperion-ai"), [{ pr: 8227, repo: "acme/gemini" }]]]);
   assert.deepEqual(orderPrs(prs, deps).map((p) => p.pr), [8227, 364]);
 });
+
+test("orderPrs matches repo slugs case-insensitively", () => {
+  const prs = [ref(8227), ref(364, "acme/Hyperion-AI")];
+  const deps = new Map([[depKey(8227), [{ pr: 364, repo: "ACME/hyperion-ai" }]]]);
+  assert.deepEqual(orderPrs(prs, deps).map((p) => p.pr), [364, 8227]);
+});

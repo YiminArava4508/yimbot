@@ -1371,3 +1371,43 @@ test("readyFromDetail honors the no-merge-queue refusal for that PR", async () =
   await readyFromDetail(r, 364, EXTRA_REPO, () => Promise.reject(new Error("must not queue")), (text) => notices.push(text));
   assert.equal(notices[0], MANUAL_MERGE_NOTICE);
 });
+
+test("r on a grouped row with nothing ready still waits for a declared predecessor", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  const r = multi("working", "working", {
+    pr: 8227,
+    prs: [
+      { pr: 8227, status: "working", terminal: false, order: 2, after: [{ pr: 364, repo: EXTRA_REPO }] },
+      { pr: 364, repo: EXTRA_REPO, status: "working", terminal: false, order: 1 },
+    ],
+  });
+  await handleReadyPress(r, (pr) => {
+    calls.push(pr);
+    return Promise.resolve();
+  }, (text) => notices.push(text));
+  assert.match(notices[notices.length - 1], /#8227 waits for #364/);
+  assert.equal(calls.length, 0);
+});
+
+test("r never targets a merged PR when another PR on the row is still open", () => {
+  const r = multi("merged", "working", {
+    prs: [
+      { pr: 8227, status: "merged", terminal: true },
+      { pr: 364, repo: EXTRA_REPO, status: "working", terminal: false },
+    ],
+  });
+  assert.deepEqual(readyTargets(r).map((p) => p.pr), [364]);
+});
+
+test("readyFromDetail refuses a PR that already merged", async () => {
+  const notices: string[] = [];
+  const r = multi("working", "merged", {
+    prs: [
+      { pr: 8227, status: "working", terminal: false },
+      { pr: 364, repo: EXTRA_REPO, status: "merged", terminal: true },
+    ],
+  });
+  await readyFromDetail(r, 364, EXTRA_REPO, () => Promise.reject(new Error("must not queue")), (text) => notices.push(text));
+  assert.match(notices[0], /#364 already merged/);
+});

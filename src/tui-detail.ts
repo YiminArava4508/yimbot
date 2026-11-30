@@ -1,11 +1,17 @@
 import blessed from "neo-blessed";
-import { grey, prDetails } from "./board-format.ts";
+import { fitCell, grey, prDetails } from "./board-format.ts";
 import type { BoardRow } from "./events.ts";
 
 export type DetailItem = { pr: number; repo: string | undefined; text: string };
 
 export function detailHeader(row: Pick<BoardRow, "label" | "title">): string {
   return row.title ? `${row.label}  ${row.title}` : row.label;
+}
+
+// The header as a tags-enabled blessed element reads it: cut to the box and
+// with brace words escaped so a title like "{user}" is not swallowed as a tag.
+export function detailHeaderText(row: Pick<BoardRow, "label" | "title">, room: number): string {
+  return blessed.helpers.escape(fitCell(detailHeader(row), room));
 }
 
 // One aligned line per PR on the row, for the detail modal's list.
@@ -71,7 +77,7 @@ export function openDetail(opts: {
     border: { type: "line" },
     label: ` ${opts.row.label} · ${items.length} PR${items.length === 1 ? "" : "s"} `,
   });
-  blessed.text({ parent: box, top: 0, left: 1, right: 1, height: 1, tags: true, content: `{bold}${header}{/bold}` });
+  blessed.text({ parent: box, top: 0, left: 1, right: 1, height: 1, tags: true, content: `{bold}${detailHeaderText(opts.row, width - 4)}{/bold}` });
   const list: any = blessed.list({
     parent: box,
     top: 2,

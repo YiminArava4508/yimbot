@@ -21,9 +21,10 @@ export function parseMergeAfter(body: string, ownRepo?: string): PrDep[] {
 // The row member a declared dependency points at. A codebase PR carries no
 // repo on its ref, so a dependency naming the codebase's own slug lands on it.
 export function resolveDep(d: PrDep, prs: PrRef[]): PrRef | undefined {
-  const exact = prs.find((p) => p.pr === d.pr && p.repo === d.repo);
+  const same = (a?: string, b?: string) => a?.toLowerCase() === b?.toLowerCase();
+  const exact = prs.find((p) => p.pr === d.pr && same(p.repo, d.repo));
   if (exact) return exact;
-  if (prs.some((p) => p.repo === d.repo)) return undefined;
+  if (prs.some((p) => same(p.repo, d.repo))) return undefined;
   return prs.find((p) => p.pr === d.pr && p.repo === undefined);
 }
 

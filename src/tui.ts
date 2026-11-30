@@ -302,7 +302,8 @@ export function readyTargets(row: Pick<BoardRow, "pr" | "repo" | "status" | "prs
   const waiting = statusFor("ready_unqueued")?.status;
   const ready = row.prs.filter((p) => p.status === waiting);
   if (ready.length > 0) return ready;
-  return own.length > 0 ? own : [row.prs[0]];
+  const open = row.prs.find((p) => !p.terminal);
+  return open ? [open] : own;
 }
 
 // The unmerged PRs on the row that target declared Merge-after.
@@ -596,6 +597,10 @@ export async function readyFromDetail(
   setNotice: (text: string, ttlMs: number) => void,
 ): Promise<void> {
   const member = row.prs?.find((p) => p.pr === pr && p.repo === repo);
+  if (member?.terminal) {
+    setNotice(`{red-fg}#${pr} already merged{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    return;
+  }
   const refusal = readyRefusal({ status: member?.status ?? row.status });
   if (refusal) {
     setNotice(refusal, NOTICE_ERROR_TTL_MS);

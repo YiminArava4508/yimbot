@@ -156,7 +156,9 @@ function ticketCell(r: BoardRow): string {
 }
 
 function statusCell(row: Pick<BoardRow, "status" | "terminal">): string {
-  const text = fitCell(row.status, COLUMN_WIDTH.STATUS);
+  const base = baseStatus(row.status);
+  const suffix = row.status.slice(base.length);
+  const text = `${fitCell(base, COLUMN_WIDTH.STATUS - suffix.length)}${suffix}`;
   if (row.terminal) return grey(text);
   const color = STATUS_COLOR[baseStatus(row.status)];
   return color ? `{${color}-fg}${text}{/${color}-fg}` : text;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardRow } from "./events.ts";
-import { bindDetailKey, detailHeader, detailItems, detailKeyAction } from "./tui-detail.ts";
+import { bindDetailKey, detailHeader, detailHeaderText, detailItems, detailKeyAction } from "./tui-detail.ts";
 
 const EXTRA = "MatthewsREIS/hyperion-ai";
 
@@ -69,4 +69,13 @@ test("detailKeyAction maps r to ready, R to review, and i, q or esc to close", (
   assert.equal(detailKeyAction("q", { name: "q" }), "close");
   assert.equal(detailKeyAction("", { name: "escape" }), "close");
   assert.equal(detailKeyAction("j", { name: "j" }), undefined);
+});
+
+test("detailHeaderText escapes tag-like words and fits the title to the box", () => {
+  const text = detailHeaderText(row({ title: "Handle {user} placeholder" }), 80);
+  assert.ok(!text.includes("{user}"));
+  assert.ok(text.includes("{open}user{close}") || text.includes("{open}user"));
+  const long = detailHeaderText(row({ title: "x".repeat(200) }), 40);
+  assert.ok(long.length < 80);
+  assert.ok(long.endsWith("…"));
 });

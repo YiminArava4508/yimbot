@@ -479,3 +479,12 @@ test("boardTable counts a type chip inside the title width", () => {
   assert.ok(cellWidth(t(body[col("TITLE")])) <= 24, t(body[col("TITLE")]));
   assert.match(t(body[col("TITLE")]), /^\{magenta-fg\}\[research\]/);
 });
+
+test("boardTable keeps the (+N) suffix when a long grouped status is cut", () => {
+  for (const status of ["merge queue blocked (+1)", "unresolved threads (+1)", "changes requested (+1)"]) {
+    const [, body] = boardTable([{ row: row({ status }) }], 0);
+    const plain = t(body[col("STATUS")]).replace(/\{[^}]*\}/g, "");
+    assert.ok(plain.endsWith("(+1)"), plain);
+    assert.equal(cellWidth(body[col("STATUS")]), COLUMN_WIDTH.STATUS);
+  }
+});

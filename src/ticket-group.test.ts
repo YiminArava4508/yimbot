@@ -155,3 +155,30 @@ test("a PR that declares Merge-after records the row PRs it must follow", () => 
   assert.deepEqual(dependent.after, [{ pr: 364, repo: EXTRA }]);
   assert.equal(first.after, undefined);
 });
+
+test("a grouped row takes its pr and repo from the first listed PR when the primary has none", () => {
+  const [g] = groupTicketRows([plain({ pr: undefined, flagged: true, flagReasons: ["manual"] }), extra()]);
+  assert.equal(g.pr, 364);
+  assert.equal(g.repo, EXTRA);
+});
+
+test("statuses that need the operator outrank working", () => {
+  for (const waiting of ["needs approval", "ready: r to queue", "ready: merge manually"]) {
+    const [g] = groupTicketRows([plain({ status: "working" }), extra({ status: waiting })]);
+    assert.equal(g.status, `${waiting} (+1)`);
+  }
+});
+
+test("PRs are not numbered when every declared dependency points outside the row", () => {
+  const deps = new Map([[depKey(8227), [{ pr: 99, repo: "acme/elsewhere" }]]]);
+  const [g] = groupTicketRows([plain(), extra()], deps);
+  assert.ok(g.prs?.every((p) => p.order === undefined));
+});
+
+test("the row lands in the pane of its most urgent live member", () => {
+  const [g] = groupTicketRows([
+    plain({ status: "ready to merge", section: "merge" }),
+    extra({ status: "needs approval", section: "review" }),
+  ]);
+  assert.equal(g.section, "review");
+});

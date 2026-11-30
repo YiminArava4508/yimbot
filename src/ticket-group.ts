@@ -9,10 +9,16 @@ export const STATUS_RANK = [
   "CI failing",
   "merge queue blocked",
   "unresolved threads",
+  "needs approval",
+  "ready: r to queue",
+  "ready: merge manually",
   "resolving conflict",
   "fixing CI",
   "addressing review",
+  "unblocking",
   "working",
+  "draft pr",
+  "fix done",
   "waiting on queue",
   "ready to merge",
   "merged",
@@ -40,11 +46,15 @@ function primaryOf(members: BoardRow[]): BoardRow {
 function pickSection(members: BoardRow[]): Section {
   const live = members.filter((m) => !m.terminal);
   const pool = live.length > 0 ? live : members;
-  return pool.find((m) => m.section !== "tasks")?.section ?? "tasks";
+  const urgent = pool.reduce((a, b) => {
+    if (rankOf(b.status) !== rankOf(a.status)) return rankOf(b.status) < rankOf(a.status) ? b : a;
+    return a.section === "tasks" ? b : a;
+  });
+  return urgent.section;
 }
 
 const touchesRow = (prs: PrRef[], deps: Map<string, PrDep[]>): boolean =>
-  prs.some((p) => (deps.get(depKey(p.pr, p.repo)) ?? []).length > 0);
+  prs.some((p) => (deps.get(depKey(p.pr, p.repo)) ?? []).some((d) => resolveDep(d, prs) !== undefined));
 
 function numbered(listed: PrRef[], deps: Map<string, PrDep[]>): PrRef[] {
   if (!touchesRow(listed, deps)) return listed;
@@ -70,6 +80,8 @@ function mergeFamily(members: BoardRow[], deps: Map<string, PrDep[]>): BoardRow 
   const flagReasons = [...new Set(ordered.flatMap((m) => m.flagReasons))];
   return {
     ...primary,
+    pr: primary.pr ?? prs[0]?.pr,
+    repo: primary.pr != null ? primary.repo : prs[0]?.repo,
     prs,
     status: differing > 0 ? `${top.status} (+${differing})` : top.status,
     terminal: members.every((m) => m.terminal),

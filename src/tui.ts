@@ -2,6 +2,7 @@
 // neo-blessed ships no types; treat as any at the import boundary.
 import blessed from "neo-blessed";
 import { envOr } from "./env.ts";
+import { bindDetailKey, openDetail } from "./tui-detail.ts";
 import type { PrDep } from "./pr-order.ts";
 import { groupTicketRows } from "./ticket-group.ts";
 import { bus, filterToLiveRows, isFlagged, isParentRow, readEvents, reduceRows, statusFor, ticketKeyOf, type BoardRow, type PrRef, type YimbotEvent } from "./events.ts";
@@ -55,7 +56,7 @@ export function screenTerm(term: string | undefined): string | undefined {
 // A lean legend: the full keybind list lives under ?, the footer only names
 // help, quit, and r/R.
 export function footerHint(): string {
-  return "r ready   R review   v view   ? help   ^c quit";
+  return "r ready   R review   i details   v view   ? help   ^c quit";
 }
 
 // The help overlay's body: every keybind, one per line, aligned.
@@ -68,6 +69,7 @@ export function helpLines(key: string): string[] {
     ["f", "flag/unflag the selected row"],
     ["r", "queue the selected row's PR to merge (also inside R)"],
     ["R", "review the selected row's PR"],
+    ["i", "show the selected row's PRs (enter opens one)"],
     ["m", "toggle supervised/autonomous"],
     ["s", "settings"],
     ["W", "re-run setup"],
@@ -1056,10 +1058,11 @@ export function runTui(opts: {
   let settingsOpen = false;
   let reviewOpen = false;
   let helpOpen = false;
+  let detailOpen = false;
   let setupOpen = false;
   // Set while W's apply restarts the daemon, so a second W cannot race it.
   let setupApplying = false;
-  const isOverlayOpen = () => settingsOpen || reviewOpen || helpOpen || setupOpen;
+  const isOverlayOpen = () => settingsOpen || reviewOpen || helpOpen || setupOpen || detailOpen;
   // Swapped in by bindReviewKey's open below; openReview's getter reports
   // false once the overlay closes, so no reset is needed here.
   let reviewClaudeFocused: () => boolean = () => false;
@@ -1093,6 +1096,23 @@ export function runTui(opts: {
       render();
     });
     screen.render();
+  });
+
+  bindDetailKey(screen, isOverlayOpen, () => {
+    const r = actionRow();
+    if (!r) return;
+    detailOpen = true;
+    openDetail({
+      screen,
+      row: r,
+      codebaseName: codebaseRepoName(),
+      onOpenPr: (pr, repo) => void handleOpenPr({ ...r, pr, repo, prs: undefined }, opts.onOpenPr, setNotice),
+      onClose: () => {
+        detailOpen = false;
+        focusedWidget()?.focus();
+        render();
+      },
+    });
   });
 
   // render() shows the panes again once the overlay closes.

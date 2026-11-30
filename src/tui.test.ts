@@ -61,6 +61,11 @@ test("footerHint is a lean legend: help and quit everywhere, the rest lives unde
   assert.doesNotMatch(hint, /j\/k move|f flag|m mode|s settings|returns here|tab pane/);
 });
 
+test("footerHint and helpLines tell the operator about i", () => {
+  assert.match(footerHint(), /i details/);
+  assert.match(helpLines("F12").join("\n"), /show the selected row's PRs/);
+});
+
 test("footerHint shows r/R: r reaches an unlabeled row wherever it sits", () => {
   assert.match(footerHint(), /r ready {3}R review/);
 });
@@ -897,7 +902,7 @@ test("statusContent says nothing about reachability while every service answers"
 
 
 test("footerHint names the view key", () => {
-  assert.equal(footerHint(), "r ready   R review   v view   ? help   ^c quit");
+  assert.equal(footerHint(), "r ready   R review   i details   v view   ? help   ^c quit");
 });
 
 test("helpLines lists v and h/l", () => {

@@ -1205,7 +1205,7 @@ test("readyRefusal passes a grouped row while any member can still be queued", (
   assert.equal(readyRefusal(multi("ready: merge manually", "ready: merge manually")), MANUAL_MERGE_NOTICE);
 });
 
-test("handleReadyPress queues every target with its own row key and posts one notice", async () => {
+test("handleReadyPress queues one PR per press and says how many are left", async () => {
   const calls: [number, string, string | undefined][] = [];
   const notices: string[] = [];
   await handleReadyPress(
@@ -1216,12 +1216,27 @@ test("handleReadyPress queues every target with its own row key and posts one no
     },
     (text) => notices.push(text),
   );
-  assert.deepEqual(calls, [
-    [8227, "ENG-3938", undefined],
-    [364, `ENG-3938@${EXTRA_REPO}`, EXTRA_REPO],
-  ]);
-  assert.match(notices[0], /#8227 #364/);
-  assert.match(notices[notices.length - 1], /#8227 #364 ready to merge/);
+  assert.deepEqual(calls, [[8227, "ENG-3938", undefined]]);
+  assert.match(notices[0], /queueing #8227/);
+  assert.match(notices[notices.length - 1], /#8227 ready to merge.*1 more.*r again/);
+});
+
+test("handleReadyPress queues the second PR once the first has left ready: r to queue", async () => {
+  const calls: number[] = [];
+  await handleReadyPress(
+    multi("ready to merge (+1)", "ready: r to queue", {
+      prs: [
+        { pr: 8227, status: "ready to merge", terminal: false },
+        { pr: 364, repo: EXTRA_REPO, status: "ready: r to queue", terminal: false },
+      ],
+    }),
+    (pr) => {
+      calls.push(pr);
+      return Promise.resolve();
+    },
+    () => {},
+  );
+  assert.deepEqual(calls, [364]);
 });
 
 test("nextPrIndex cycles per key and wraps", () => {

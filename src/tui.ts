@@ -290,8 +290,9 @@ export function readyRefusal(row: Pick<BoardRow, "status" | "prs">): string | un
   return row.status === manual ? MANUAL_MERGE_NOTICE : undefined;
 }
 
-// The PRs r queues: a grouped row's members waiting on the label, else the
-// row's own PR (r stays the operator's unconditional escape hatch).
+// The PRs r can queue, in PR column order: a grouped row's members waiting on
+// the label, else the row's own PR (r stays the operator's unconditional
+// escape hatch). One press queues the first.
 export function readyTargets(row: Pick<BoardRow, "pr" | "repo" | "status" | "prs">): PrRef[] {
   const own: PrRef[] = row.pr != null ? [{ pr: row.pr, repo: row.repo, status: row.status, terminal: false }] : [];
   if (!row.prs?.length) return own;
@@ -545,7 +546,8 @@ export async function handleReadyPress(
   setNotice: (text: string, ttlMs: number) => void,
 ): Promise<void> {
   if (!row) return;
-  const targets = readyTargets(row);
+  const all = readyTargets(row);
+  const targets = all.slice(0, 1);
   if (targets.length === 0) {
     setNotice("{red-fg}selected row has no PR to queue{/red-fg}", NOTICE_ERROR_TTL_MS);
     return;
@@ -561,7 +563,9 @@ export async function handleReadyPress(
       return;
     }
   }
-  setNotice(`{green-fg}${names} ready to merge{/green-fg}`, NOTICE_TTL_MS);
+  const more = all.length - targets.length;
+  const hint = more > 0 ? ` (${more} more ready: press r again)` : "";
+  setNotice(`{green-fg}${names} ready to merge${hint}{/green-fg}`, NOTICE_TTL_MS);
 }
 
 export async function handleOpenPr(

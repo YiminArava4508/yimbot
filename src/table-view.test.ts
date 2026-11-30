@@ -444,7 +444,7 @@ test("titleBudget gives the title what the other columns leave of the pane", () 
     [["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"], ["  ENG-1", "y", "draft pr", "#5 gemini", "1m", ""]],
   ];
   const fixed = 10 + 12 + 30 + 6 + 0;
-  assert.equal(titleBudget(tables, 120), 120 - fixed - 5);
+  assert.equal(titleBudget(tables, 120), 120 - fixed - 10);
 });
 
 test("titleBudget never goes below a readable minimum or above the cap", () => {
@@ -456,4 +456,16 @@ test("titleBudget never goes below a readable minimum or above the cap", () => {
 test("boardTable fits titles to the given width", () => {
   const [, body] = boardTable([{ row: row({ title: "a title that is longer than twenty" }) }], 0, "gemini", undefined, 20);
   assert.ok(cellWidth(body[col("TITLE")]) <= 20);
+});
+
+test("boardTable counts a type chip inside the title width", () => {
+  const [, body] = boardTable(
+    [{ row: row({ title: "Decide retention for exports and archives" }) }],
+    0,
+    "gemini",
+    undefined,
+    24,
+  );
+  assert.ok(cellWidth(body[col("TITLE")]) <= 24, body[col("TITLE")]);
+  assert.match(body[col("TITLE")], /^\{magenta-fg\}\[research\]/);
 });

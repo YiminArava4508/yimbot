@@ -1,7 +1,7 @@
 import blessed from "neo-blessed";
 import { paneLabel } from "./board-format.ts";
 import type { BoardRow } from "./events.ts";
-import { PR_COLUMN, TABLE_IDS, alignTables, boardTable, columnAt, titleBudget, TITLE_UNCAPPED, type ReviewEntry, type TableBoxes, type TableId } from "./table-view.ts";
+import { PR_COLUMN, TABLE_IDS, alignTables, boardTable, COLUMN_PAD, columnAt, titleBudget, TITLE_UNCAPPED, type ReviewEntry, type TableBoxes, type TableId } from "./table-view.ts";
 
 export type TableViewInput = {
   attention: BoardRow[];
@@ -55,6 +55,7 @@ export function createTableView(opts: {
       // A bordered listtable defaults to drawing cell borders between every
       // column, which turns the pane into a full grid; keep the flat look.
       noCellBorders: true,
+      pad: COLUMN_PAD,
       style: {
         header: { bold: true },
         cell: { selected: { inverse: true } },

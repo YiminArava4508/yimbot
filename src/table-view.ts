@@ -107,6 +107,8 @@ export const BOARD_HEADER = ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"]
 
 const TITLE_MAX = 40;
 export const TITLE_UNCAPPED = 200;
+// Blessed adds this many spaces to every column plus one separator, so a gap is COLUMN_PAD + 1.
+export const COLUMN_PAD = 1;
 const TITLE_MIN = 12;
 const TITLE_CAP = 60;
 const REASON_RESERVE = 0;
@@ -139,6 +141,12 @@ const STATUS_COLOR: Record<string, string> = {
   "tracker ticket": "yellow",
 };
 
+function titleFitted(r: BoardRow, max: number, words: string[]): string {
+  const title = r.title ?? "";
+  const chip = cellWidth(titleCell({ key: r.key, title }, words)) - cellWidth(title);
+  return titleCell({ key: r.key, title: fitCell(title, Math.max(1, max - chip)) }, words);
+}
+
 function ticketCell(r: BoardRow): string {
   return `${tintTicket(r.label, r.key, r.terminal)}${isFlagged(r) ? FLAG_MARK : ""}`;
 }
@@ -160,7 +168,7 @@ export function boardTable(
     const durMs = r.terminal ? r.ts - r.startTs : now - r.startTs;
     return [
       ticketCell(r),
-      titleCell({ key: r.key, title: fitCell(r.title ?? "", titleMax) }, words),
+      titleFitted(r, titleMax, words),
       statusCell(r),
       prRepoCell(r, codebaseName),
       dimWhenDone(r.terminal, fmtDuration(durMs)),
@@ -191,7 +199,7 @@ export function titleBudget(tables: string[][][], innerWidth: number): number {
     }
   }
   const others = widths.reduce((sum, w, i) => (i === titleIdx || i === reasonIdx ? sum : sum + w), 0);
-  const gaps = BOARD_HEADER.length - 1;
+  const gaps = (BOARD_HEADER.length - 1) * (COLUMN_PAD + 1);
   return Math.min(TITLE_CAP, Math.max(TITLE_MIN, innerWidth - others - gaps - REASON_RESERVE));
 }
 

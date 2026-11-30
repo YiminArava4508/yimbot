@@ -4,6 +4,7 @@ import { test } from "node:test";
 import blessed from "neo-blessed";
 import { TABLE_IDS, isTableId } from "./table-view.ts";
 import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, nextPrIndex, readyTargets, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
+import { groupTicketRows } from "./ticket-group.ts";
 import { stepFocus, type Card, type Column } from "./kanban.ts";
 import type { BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
@@ -1243,4 +1244,12 @@ test("handleOpenPr opens the cycled PR with its repo", async () => {
     [8227, undefined],
     [364, EXTRA_REPO],
   ]);
+});
+
+test("a ticket spanning two repos lands in one pane as one row with both PRs", () => {
+  const plainRow = row({ key: "ENG-3938", pr: 8227, section: "review" });
+  const extraRow = row({ key: `ENG-3938@${EXTRA_REPO}`, pr: 364, repo: EXTRA_REPO, section: "merge", status: "ready to merge" });
+  const s = tableSections(groupTicketRows([plainRow, extraRow]), true);
+  assert.equal(s.review.length + s.merge.length + s.tasks.length + s.attention.length, 1);
+  assert.deepEqual(s.review[0].prs?.map((p) => p.pr), [8227, 364]);
 });

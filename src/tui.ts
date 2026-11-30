@@ -2,6 +2,7 @@
 // neo-blessed ships no types; treat as any at the import boundary.
 import blessed from "neo-blessed";
 import { envOr } from "./env.ts";
+import { groupTicketRows } from "./ticket-group.ts";
 import { bus, filterToLiveRows, isFlagged, isParentRow, readEvents, reduceRows, statusFor, ticketKeyOf, type BoardRow, type PrRef, type YimbotEvent } from "./events.ts";
 import { QUEUE_PANE_WIDTH, queueRows, readQueueState } from "./heavy-queue.ts";
 import type { Mode } from "./mode.ts";
@@ -896,14 +897,16 @@ export function runTui(opts: {
   };
 
   const render = () => {
-    currentRows = filterToLiveRows(
-      reduceRows(readEvents(), Date.now(), {
-        manualLiveKeys: opts.manualLiveKeys(),
-        heldSliceKeys: opts.heldSliceKeys(),
-        heldMergedKeys: opts.heldMergedKeys(),
-      }),
-      opts.liveKeys(),
-      opts.openPrKeys(),
+    currentRows = groupTicketRows(
+      filterToLiveRows(
+        reduceRows(readEvents(), Date.now(), {
+          manualLiveKeys: opts.manualLiveKeys(),
+          heldSliceKeys: opts.heldSliceKeys(),
+          heldMergedKeys: opts.heldMergedKeys(),
+        }),
+        opts.liveKeys(),
+        opts.openPrKeys(),
+      ),
     );
     const parents = currentRows.filter(isParentRow);
     const screenHeight = Number(screen.rows) || 24;

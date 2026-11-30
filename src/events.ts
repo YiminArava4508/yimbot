@@ -601,12 +601,17 @@ export function readEvents(path: string = eventsLogPath()): YimbotEvent[] {
   return out;
 }
 
+// One PR on a ticket row that spans several PRs (see groupTicketRows).
+export type PrRef = { pr: number; repo?: string; status: string; terminal: boolean; order?: number; after?: { pr: number; repo?: string }[] };
+
 export type BoardRow = {
   key: string;
   label: string;
   title?: string;
   pr?: number;
   repo?: string;
+  // Every PR of a ticket whose rows were grouped, primary PR first. Unset on a single-PR row.
+  prs?: PrRef[];
   status: string;
   terminal: boolean;
   // The pane this row belongs in, independent of status. See Section above.

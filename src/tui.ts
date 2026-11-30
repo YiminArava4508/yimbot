@@ -2,7 +2,10 @@
 // neo-blessed ships no types; treat as any at the import boundary.
 import blessed from "neo-blessed";
 import { envOr } from "./env.ts";
-import { bus, filterToLiveRows, isFlagged, isParentRow, readEvents, reduceRows, statusFor, type BoardRow, type YimbotEvent } from "./events.ts";
+import { bindDetailKey, openDetail } from "./tui-detail.ts";
+import type { PrDep } from "./pr-order.ts";
+import { groupTicketRows } from "./ticket-group.ts";
+import { bus, filterToLiveRows, isFlagged, isParentRow, readEvents, reduceRows, statusFor, ticketKeyOf, type BoardRow, type PrRef, type YimbotEvent } from "./events.ts";
 import { QUEUE_PANE_WIDTH, queueRows, readQueueState } from "./heavy-queue.ts";
 import type { Mode } from "./mode.ts";
 import type { LastUpdate } from "./last-update.ts";
@@ -53,7 +56,7 @@ export function screenTerm(term: string | undefined): string | undefined {
 // A lean legend: the full keybind list lives under ?, the footer only names
 // help, quit, and r/R.
 export function footerHint(): string {
-  return "r ready   R review   v view   ? help   ^c quit";
+  return "r ready   R review   i details   v view   ? help   ^c quit";
 }
 
 // The help overlay's body: every keybind, one per line, aligned.
@@ -66,6 +69,7 @@ export function helpLines(key: string): string[] {
     ["f", "flag/unflag the selected row"],
     ["r", "queue the selected row's PR to merge (also inside R)"],
     ["R", "review the selected row's PR"],
+    ["i", "show the selected row's PRs (enter opens one)"],
     ["m", "toggle supervised/autonomous"],
     ["s", "settings"],
     ["W", "re-run setup"],
@@ -281,10 +285,55 @@ export const MANUAL_MERGE_NOTICE = "{red-fg}no merge queue in this repo: merge i
 
 // r on top of prActionRefusal: the ready label queues nothing in a repo
 // without a merge queue.
-export function readyRefusal(row: Pick<BoardRow, "status">): string | undefined {
+export function readyRefusal(row: Pick<BoardRow, "status" | "prs">): string | undefined {
   const refusal = prActionRefusal(row);
   if (refusal) return refusal;
-  return row.status === statusFor("ready_manual")?.status ? MANUAL_MERGE_NOTICE : undefined;
+  const manual = statusFor("ready_manual")?.status;
+  if (row.prs?.length) return row.prs.every((p) => p.status === manual) ? MANUAL_MERGE_NOTICE : undefined;
+  return row.status === manual ? MANUAL_MERGE_NOTICE : undefined;
+}
+
+// The PRs r can queue, in PR column order: a grouped row's members waiting on
+// the label, else the row's own PR (r stays the operator's unconditional
+// escape hatch). One press queues the first.
+export function readyTargets(row: Pick<BoardRow, "pr" | "repo" | "status" | "prs">): PrRef[] {
+  const own: PrRef[] = row.pr != null ? [{ pr: row.pr, repo: row.repo, status: row.status, terminal: false }] : [];
+  if (!row.prs?.length) return own;
+  const waiting = statusFor("ready_unqueued")?.status;
+  const ready = row.prs.filter((p) => p.status === waiting);
+  if (ready.length > 0) return ready;
+  const open = row.prs.find((p) => !p.terminal);
+  return open ? [open] : own;
+}
+
+// The unmerged PRs on the row that target declared Merge-after.
+export function blockedBy(row: Pick<BoardRow, "prs">, target: PrRef): PrRef[] {
+  return (row.prs ?? []).filter(
+    (m) => !m.terminal && target.after?.some((a) => a.pr === m.pr && a.repo === m.repo),
+  );
+}
+
+const prName = (p: PrRef): string => `#${p.pr}${p.repo ? ` (${p.repo.split("/").pop()})` : ""}`;
+
+const prCursor = new Map<string, number>();
+
+// Which PR of a grouped row o opens next: 0, 1, ... wrapping, per row key.
+export function nextPrIndex(key: string, count: number): number {
+  const i = (prCursor.get(key) ?? 0) % Math.max(count, 1);
+  prCursor.set(key, i + 1);
+  return i;
+}
+
+// The row keys a flag toggle touches: unflagging a grouped row clears every
+// member, since its flag is the union of theirs.
+export function flagKeys(row: Pick<BoardRow, "key" | "prs">): string[] {
+  if (!row.prs?.length) return [row.key];
+  return [...new Set([row.key, ...row.prs.map((p) => memberKey(row, p.repo))])];
+}
+
+function memberKey(row: Pick<BoardRow, "key">, repo?: string): string {
+  const ticket = ticketKeyOf(row.key);
+  return repo ? `${ticket}@${repo}` : ticket;
 }
 
 export const NO_CARD_NOTICE = "{red-fg}no ticket selected{/red-fg}";
@@ -510,18 +559,59 @@ export async function handleReadyPress(
   setNotice: (text: string, ttlMs: number) => void,
 ): Promise<void> {
   if (!row) return;
-  if (row.pr == null) {
+  const all = readyTargets(row);
+  const queueable = all.filter((t) => blockedBy(row, t).length === 0);
+  const targets = queueable.slice(0, 1);
+  if (all.length > 0 && targets.length === 0) {
+    const waits = blockedBy(row, all[0]).map(prName).join(", ");
+    setNotice(`{red-fg}${prName(all[0])} waits for ${waits} to merge{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    return;
+  }
+  if (targets.length === 0) {
     setNotice("{red-fg}selected row has no PR to queue{/red-fg}", NOTICE_ERROR_TTL_MS);
     return;
   }
-  setNotice(`queueing #${row.pr} to merge…`, NOTICE_TTL_MS);
-  try {
-    await addReady(row.pr, row.key, row.label, row.repo);
-    setNotice(`{green-fg}#${row.pr} ready to merge{/green-fg}`, NOTICE_TTL_MS);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    setNotice(`{red-fg}queueing #${row.pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
+  const names = targets.map((t) => `#${t.pr}`).join(" ");
+  setNotice(`queueing ${names} to merge…`, NOTICE_TTL_MS);
+  for (const t of targets) {
+    try {
+      await addReady(t.pr, row.prs ? memberKey(row, t.repo) : row.key, row.label, t.repo);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setNotice(`{red-fg}queueing #${t.pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
+      return;
+    }
   }
+  const more = queueable.length - targets.length;
+  const hint = more > 0 ? ` (${more} more ready: press r again)` : "";
+  setNotice(`{green-fg}${names} ready to merge${hint}{/green-fg}`, NOTICE_TTL_MS);
+}
+
+// r inside the detail modal: queue exactly the selected PR, under the same
+// guards r has on the board (no merge queue, predecessor not yet merged).
+export async function readyFromDetail(
+  row: BoardRow,
+  pr: number,
+  repo: string | undefined,
+  addReady: (pr: number, key: string, label: string, repo?: string) => Promise<void>,
+  setNotice: (text: string, ttlMs: number) => void,
+): Promise<void> {
+  const member = row.prs?.find((p) => p.pr === pr && p.repo === repo);
+  if (member?.terminal) {
+    setNotice(`{red-fg}#${pr} already merged{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    return;
+  }
+  const refusal = readyRefusal({ status: member?.status ?? row.status });
+  if (refusal) {
+    setNotice(refusal, NOTICE_ERROR_TTL_MS);
+    return;
+  }
+  const blockers = member ? blockedBy(row, member) : [];
+  if (blockers.length > 0) {
+    setNotice(`{red-fg}#${pr} waits for ${blockers.map(prName).join(", ")} to merge{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    return;
+  }
+  await handleReadyPress({ ...row, pr, repo, prs: undefined, key: memberKey(row, repo) }, addReady, setNotice);
 }
 
 export async function handleOpenPr(
@@ -529,12 +619,14 @@ export async function handleOpenPr(
   openPr: (pr: number, repo?: string) => Promise<void>,
   setNotice: (text: string, ttlMs: number) => void,
 ): Promise<void> {
-  if (row.pr == null) return;
+  const target = row.prs?.length ? row.prs[nextPrIndex(row.key, row.prs.length)] : undefined;
+  const pr = target?.pr ?? row.pr;
+  if (pr == null) return;
   try {
-    await openPr(row.pr, row.repo);
+    await openPr(pr, target ? target.repo : row.repo);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    setNotice(`{red-fg}opening #${row.pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    setNotice(`{red-fg}opening #${pr} failed: ${msg}{/red-fg}`, NOTICE_ERROR_TTL_MS);
   }
 }
 
@@ -682,6 +774,7 @@ export function runTui(opts: {
   // Keys of the instance's open PRs: a PR-backed row stays on the board while
   // its PR is open even with no worktree behind it. See filterToLiveRows.
   openPrKeys: () => Set<string>;
+  prDeps: () => Map<string, PrDep[]>;
   // Keys of worktrees whose tmux session is still live: their merged rows
   // render as "working (manual)" instead of aging off the board.
   manualLiveKeys: () => Set<string>;
@@ -863,14 +956,17 @@ export function runTui(opts: {
   };
 
   const render = () => {
-    currentRows = filterToLiveRows(
-      reduceRows(readEvents(), Date.now(), {
-        manualLiveKeys: opts.manualLiveKeys(),
-        heldSliceKeys: opts.heldSliceKeys(),
-        heldMergedKeys: opts.heldMergedKeys(),
-      }),
-      opts.liveKeys(),
-      opts.openPrKeys(),
+    currentRows = groupTicketRows(
+      filterToLiveRows(
+        reduceRows(readEvents(), Date.now(), {
+          manualLiveKeys: opts.manualLiveKeys(),
+          heldSliceKeys: opts.heldSliceKeys(),
+          heldMergedKeys: opts.heldMergedKeys(),
+        }),
+        opts.liveKeys(),
+        opts.openPrKeys(),
+      ),
+      opts.prDeps(),
     );
     const parents = currentRows.filter(isParentRow);
     const screenHeight = Number(screen.rows) || 24;
@@ -990,10 +1086,11 @@ export function runTui(opts: {
   let settingsOpen = false;
   let reviewOpen = false;
   let helpOpen = false;
+  let detailOpen = false;
   let setupOpen = false;
   // Set while W's apply restarts the daemon, so a second W cannot race it.
   let setupApplying = false;
-  const isOverlayOpen = () => settingsOpen || reviewOpen || helpOpen || setupOpen;
+  const isOverlayOpen = () => settingsOpen || reviewOpen || helpOpen || setupOpen || detailOpen;
   // Swapped in by bindReviewKey's open below; openReview's getter reports
   // false once the overlay closes, so no reset is needed here.
   let reviewClaudeFocused: () => boolean = () => false;
@@ -1027,6 +1124,25 @@ export function runTui(opts: {
       render();
     });
     screen.render();
+  });
+
+  bindDetailKey(screen, isOverlayOpen, () => {
+    const r = actionRow();
+    if (!r) return;
+    detailOpen = true;
+    openDetail({
+      screen,
+      row: r,
+      codebaseName: codebaseRepoName(),
+      onOpenPr: (pr, repo) => void handleOpenPr({ ...r, pr, repo, prs: undefined }, opts.onOpenPr, setNotice),
+      onReady: (pr, repo) => void readyFromDetail(r, pr, repo, opts.onAddReadyLabel, setNotice),
+      onReview: (pr, repo) => startReview({ ...r, pr, repo, prs: undefined, key: memberKey(r, repo) }),
+      onClose: () => {
+        detailOpen = false;
+        focusedWidget()?.focus();
+        render();
+      },
+    });
   });
 
   // render() shows the panes again once the overlay closes.
@@ -1096,7 +1212,9 @@ export function runTui(opts: {
   bindFlagKey(screen, isOverlayOpen, () => {
     const r = actionRow();
     if (!r) return;
-    opts.onToggleFlag(r.key, r.label, isFlagged(r));
+    const flagged = isFlagged(r);
+    const keys = flagged ? flagKeys(r) : [r.key];
+    for (const key of keys) opts.onToggleFlag(key, r.label, flagged);
   });
 
   const prActionRow = (refuse = prActionRefusal): BoardRow | undefined => {
@@ -1147,9 +1265,7 @@ export function runTui(opts: {
     },
   );
 
-  bindReviewKey(screen, isOverlayOpen, () => {
-    const r = prActionRow();
-    if (!r) return;
+  const startReview = (r: BoardRow) => {
     if (r.pr == null) {
       setNotice("{red-fg}selected row has no PR to review{/red-fg}", NOTICE_ERROR_TTL_MS);
       return;
@@ -1162,6 +1278,11 @@ export function runTui(opts: {
       else render();
     });
     reviewClaudeFocused = overlay.claudeFocused;
+  };
+
+  bindReviewKey(screen, isOverlayOpen, () => {
+    const r = prActionRow();
+    if (r) startReview(r);
   });
 
   parentsPane.on("select", () => {

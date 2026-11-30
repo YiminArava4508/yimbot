@@ -1,4 +1,5 @@
 import { cellWidth, codebaseRepoName, dimWhenDone, fmtDuration, grey, prCell, repoCell, TYPE_CHIP_COLOR } from "./board-format.ts";
+import { baseStatus } from "./ticket-group.ts";
 import { STUCK_STATUS, isFlagged, isParentRow, type BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
 import type { OrderEntry } from "./review-order.ts";
@@ -30,7 +31,7 @@ const ATTENTION_FLAGS = new Set(["decision", "findings", "stuck"]);
 
 export function needsAttention(r: BoardRow): boolean {
   if (r.terminal) return false;
-  return ATTENTION_STATUSES.has(r.status) || r.flagReasons.some((f) => ATTENTION_FLAGS.has(f));
+  return ATTENTION_STATUSES.has(baseStatus(r.status)) || r.flagReasons.some((f) => ATTENTION_FLAGS.has(f));
 }
 
 // Placement reads the row's section, never its status, except that a row
@@ -141,7 +142,7 @@ function typeCell(r: BoardRow, words: string[]): string {
 
 function statusCell(row: Pick<BoardRow, "status" | "terminal">): string {
   if (row.terminal) return grey(row.status);
-  const color = STATUS_COLOR[row.status.replace(/ \(\+\d+\)$/, "")];
+  const color = STATUS_COLOR[baseStatus(row.status)];
   return color ? `{${color}-fg}${row.status}{/${color}-fg}` : row.status;
 }
 

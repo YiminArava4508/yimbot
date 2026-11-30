@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardRow } from "./events.ts";
-import { groupTicketRows } from "./ticket-group.ts";
+import { baseStatus, groupTicketRows } from "./ticket-group.ts";
 
 const EXTRA = "MatthewsREIS/hyperion-ai";
 
@@ -105,4 +105,29 @@ test("a non-tasks member section wins and the row keeps its place in the input o
     ["ENG-1", "ENG-3938"],
   );
   assert.equal(out[1].section, "merge");
+});
+
+test("a stuck member outranks working and queue-waiting members", () => {
+  const [a] = groupTicketRows([plain({ status: "waiting on queue" }), extra({ status: "stuck" })]);
+  assert.equal(a.status, "stuck (+1)");
+  const [b] = groupTicketRows([plain({ status: "merged", terminal: true }), extra({ status: "stuck" })]);
+  assert.equal(b.status, "stuck (+1)");
+});
+
+test("baseStatus strips the grouped (+n) suffix", () => {
+  assert.equal(baseStatus("CI failing (+2)"), "CI failing");
+  assert.equal(baseStatus("working"), "working");
+});
+
+test("section comes from live members, not a merged one", () => {
+  const [g] = groupTicketRows([
+    plain({ status: "merged", terminal: true, section: "merge" }),
+    extra({ status: "working", section: "tasks" }),
+  ]);
+  assert.equal(g.section, "tasks");
+  const [done] = groupTicketRows([
+    plain({ status: "merged", terminal: true, section: "merge" }),
+    extra({ status: "merged", terminal: true, section: "merge" }),
+  ]);
+  assert.equal(done.section, "merge");
 });

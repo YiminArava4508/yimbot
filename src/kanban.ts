@@ -1,4 +1,5 @@
 import { cellWidth, dimWhenDone, fitCell, fmtDuration, grey, prCell, repoCell, titleCell } from "./board-format.ts";
+import { baseStatus } from "./ticket-group.ts";
 import { HELD_MERGED_STATUS, HELD_SLICE_STATUS, MERGED_STATUS, isFlagged, isParentRow, isReadyClaim, type BoardRow, type Section } from "./events.ts";
 import type { CycleBoard } from "./linear-api.ts";
 
@@ -98,10 +99,12 @@ const SECTION_LABEL: Partial<Record<Section, string>> = { review: "ready to revi
 const OWN_STATUSES = new Set([MERGED_STATUS, HELD_SLICE_STATUS, HELD_MERGED_STATUS]);
 
 function statusText(row: BoardRow): string {
+  const base = baseStatus(row.status);
+  const suffix = row.status.slice(base.length);
   const label = SECTION_LABEL[row.section];
   if (isParentRow(row) || !label) return row.status;
-  if (row.terminal || OWN_STATUSES.has(row.status)) return row.status;
-  if (isReadyClaim(row.status)) return label;
+  if (row.terminal || OWN_STATUSES.has(base)) return row.status;
+  if (isReadyClaim(base)) return `${label}${suffix}`;
   return `${label}, ${row.status}`;
 }
 
@@ -150,7 +153,7 @@ function partTone(part: string): Tone {
 
 export function statusTone(status: string, flagged: boolean): Tone {
   if (flagged) return "alert";
-  return status.split(", ").map(partTone).reduce<Tone>((worst, t) => (TONE_RANK[t] > TONE_RANK[worst] ? t : worst), "idle");
+  return baseStatus(status).split(", ").map(partTone).reduce<Tone>((worst, t) => (TONE_RANK[t] > TONE_RANK[worst] ? t : worst), "idle");
 }
 
 const ACCENT = /^(#[0-9a-fA-F]{6}|[a-z]+)$/;

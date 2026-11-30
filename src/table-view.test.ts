@@ -430,3 +430,9 @@ test("partitionTable drops a keyless row instead of pinning a blank row in atten
   assert.deepEqual(out.attention, []);
   assert.deepEqual(out.tasks.map((r) => r.key), ["ENG-9"]);
 });
+
+test("needsAttention reads through the grouped (+n) status suffix", () => {
+  assert.equal(needsAttention(row({ status: "stuck (+1)" })), true);
+  assert.equal(needsAttention(row({ status: "needs decision (+1)" })), true);
+  assert.equal(needsAttention(row({ status: "working (+1)" })), false);
+});

@@ -2,6 +2,8 @@ import { isParentRow, isPrKey, ticketKeyOf, type BoardRow, type PrRef, type Sect
 
 export const STATUS_RANK = [
   "needs decision",
+  "review findings",
+  "stuck",
   "changes requested",
   "CI failing",
   "merge queue blocked",
@@ -14,6 +16,10 @@ export const STATUS_RANK = [
   "ready to merge",
   "merged",
 ];
+
+export function baseStatus(status: string): string {
+  return status.replace(/ \(\+\d+\)$/, "");
+}
 
 function rankOf(status: string): number {
   const i = STATUS_RANK.indexOf(status);
@@ -31,7 +37,9 @@ function primaryOf(members: BoardRow[]): BoardRow {
 }
 
 function pickSection(members: BoardRow[]): Section {
-  return members.find((m) => m.section !== "tasks")?.section ?? "tasks";
+  const live = members.filter((m) => !m.terminal);
+  const pool = live.length > 0 ? live : members;
+  return pool.find((m) => m.section !== "tasks")?.section ?? "tasks";
 }
 
 function mergeFamily(members: BoardRow[]): BoardRow {

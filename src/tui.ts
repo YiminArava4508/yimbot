@@ -297,7 +297,8 @@ export function readyTargets(row: Pick<BoardRow, "pr" | "repo" | "status" | "prs
   if (!row.prs?.length) return own;
   const waiting = statusFor("ready_unqueued")?.status;
   const ready = row.prs.filter((p) => p.status === waiting);
-  return ready.length > 0 ? ready : own;
+  if (ready.length > 0) return ready;
+  return own.length > 0 ? own : [row.prs[0]];
 }
 
 const prCursor = new Map<string, number>();
@@ -307,6 +308,13 @@ export function nextPrIndex(key: string, count: number): number {
   const i = (prCursor.get(key) ?? 0) % Math.max(count, 1);
   prCursor.set(key, i + 1);
   return i;
+}
+
+// The row keys a flag toggle touches: unflagging a grouped row clears every
+// member, since its flag is the union of theirs.
+export function flagKeys(row: Pick<BoardRow, "key" | "prs">): string[] {
+  if (!row.prs?.length) return [row.key];
+  return [...new Set([row.key, ...row.prs.map((p) => memberKey(row, p.repo))])];
 }
 
 function memberKey(row: Pick<BoardRow, "key">, repo?: string): string {
@@ -561,7 +569,7 @@ export async function handleOpenPr(
   openPr: (pr: number, repo?: string) => Promise<void>,
   setNotice: (text: string, ttlMs: number) => void,
 ): Promise<void> {
-  const target = row.prs && row.prs.length > 1 ? row.prs[nextPrIndex(row.key, row.prs.length)] : undefined;
+  const target = row.prs?.length ? row.prs[nextPrIndex(row.key, row.prs.length)] : undefined;
   const pr = target?.pr ?? row.pr;
   if (pr == null) return;
   try {
@@ -1132,7 +1140,9 @@ export function runTui(opts: {
   bindFlagKey(screen, isOverlayOpen, () => {
     const r = actionRow();
     if (!r) return;
-    opts.onToggleFlag(r.key, r.label, isFlagged(r));
+    const flagged = isFlagged(r);
+    const keys = flagged ? flagKeys(r) : [r.key];
+    for (const key of keys) opts.onToggleFlag(key, r.label, flagged);
   });
 
   const prActionRow = (refuse = prActionRefusal): BoardRow | undefined => {

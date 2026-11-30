@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import blessed from "neo-blessed";
 import { TABLE_IDS, isTableId } from "./table-view.ts";
-import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, nextPrIndex, readyTargets, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
+import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, flagKeys, nextPrIndex, readyTargets, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
 import { groupTicketRows } from "./ticket-group.ts";
 import { stepFocus, type Card, type Column } from "./kanban.ts";
 import type { BoardRow } from "./events.ts";
@@ -1252,4 +1252,25 @@ test("a ticket spanning two repos lands in one pane as one row with both PRs", (
   const s = tableSections(groupTicketRows([plainRow, extraRow]), true);
   assert.equal(s.review.length + s.merge.length + s.tasks.length + s.attention.length, 1);
   assert.deepEqual(s.review[0].prs?.map((p) => p.pr), [8227, 364]);
+});
+
+test("o and r still work when the primary row has no PR and only one member does", async () => {
+  const r = row({
+    key: "ENG-9",
+    pr: undefined,
+    status: "working",
+    prs: [{ pr: 364, repo: EXTRA_REPO, status: "working", terminal: false }],
+  });
+  assert.deepEqual(readyTargets(r).map((p) => p.pr), [364]);
+  const opened: number[] = [];
+  await handleOpenPr(r, (pr) => {
+    opened.push(pr);
+    return Promise.resolve();
+  }, () => {});
+  assert.deepEqual(opened, [364]);
+});
+
+test("flagKeys covers every member of a grouped row and just the key otherwise", () => {
+  assert.deepEqual(flagKeys(row({ key: "ENG-1" })), ["ENG-1"]);
+  assert.deepEqual(flagKeys(multi("working", "working")), ["ENG-3938", `ENG-3938@${EXTRA_REPO}`]);
 });

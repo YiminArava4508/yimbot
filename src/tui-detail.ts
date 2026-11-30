@@ -59,7 +59,7 @@ export function openDetail(opts: {
   const visible = (t: string) => blessed.helpers.stripTags(t).length;
   const width = Math.min(
     (Number(opts.screen.cols) || 80) - 4,
-    Math.max(visible(header), visible(HINT), ...items.map((i) => visible(i.text))) + 4,
+    Math.max(visible(header), visible(HINT), ...items.map((i) => visible(i.text))) + 6,
   );
   const box: any = blessed.box({
     parent: opts.screen,

@@ -586,6 +586,29 @@ export async function handleReadyPress(
   setNotice(`{green-fg}${names} ready to merge${hint}{/green-fg}`, NOTICE_TTL_MS);
 }
 
+// r inside the detail modal: queue exactly the selected PR, under the same
+// guards r has on the board (no merge queue, predecessor not yet merged).
+export async function readyFromDetail(
+  row: BoardRow,
+  pr: number,
+  repo: string | undefined,
+  addReady: (pr: number, key: string, label: string, repo?: string) => Promise<void>,
+  setNotice: (text: string, ttlMs: number) => void,
+): Promise<void> {
+  const member = row.prs?.find((p) => p.pr === pr && p.repo === repo);
+  const refusal = readyRefusal({ status: member?.status ?? row.status });
+  if (refusal) {
+    setNotice(refusal, NOTICE_ERROR_TTL_MS);
+    return;
+  }
+  const blockers = member ? blockedBy(row, member) : [];
+  if (blockers.length > 0) {
+    setNotice(`{red-fg}#${pr} waits for ${blockers.map(prName).join(", ")} to merge{/red-fg}`, NOTICE_ERROR_TTL_MS);
+    return;
+  }
+  await handleReadyPress({ ...row, pr, repo, prs: undefined, key: memberKey(row, repo) }, addReady, setNotice);
+}
+
 export async function handleOpenPr(
   row: BoardRow,
   openPr: (pr: number, repo?: string) => Promise<void>,
@@ -1107,6 +1130,8 @@ export function runTui(opts: {
       row: r,
       codebaseName: codebaseRepoName(),
       onOpenPr: (pr, repo) => void handleOpenPr({ ...r, pr, repo, prs: undefined }, opts.onOpenPr, setNotice),
+      onReady: (pr, repo) => void readyFromDetail(r, pr, repo, opts.onAddReadyLabel, setNotice),
+      onReview: (pr, repo) => startReview({ ...r, pr, repo, prs: undefined, key: memberKey(r, repo) }),
       onClose: () => {
         detailOpen = false;
         focusedWidget()?.focus();
@@ -1235,9 +1260,7 @@ export function runTui(opts: {
     },
   );
 
-  bindReviewKey(screen, isOverlayOpen, () => {
-    const r = prActionRow();
-    if (!r) return;
+  const startReview = (r: BoardRow) => {
     if (r.pr == null) {
       setNotice("{red-fg}selected row has no PR to review{/red-fg}", NOTICE_ERROR_TTL_MS);
       return;
@@ -1250,6 +1273,11 @@ export function runTui(opts: {
       else render();
     });
     reviewClaudeFocused = overlay.claudeFocused;
+  };
+
+  bindReviewKey(screen, isOverlayOpen, () => {
+    const r = prActionRow();
+    if (r) startReview(r);
   });
 
   parentsPane.on("select", () => {

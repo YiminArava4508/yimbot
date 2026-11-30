@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import blessed from "neo-blessed";
 import { TABLE_IDS, isTableId } from "./table-view.ts";
-import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, flagKeys, nextPrIndex, readyTargets, blockedBy, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
+import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, flagKeys, nextPrIndex, readyTargets, blockedBy, readyFromDetail, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
 import { groupTicketRows } from "./ticket-group.ts";
 import { stepFocus, type Card, type Column } from "./kanban.ts";
 import type { BoardRow } from "./events.ts";
@@ -1335,4 +1335,39 @@ test("handleReadyPress queues the ready predecessor first, then the dependent on
   await handleReadyPress(gated(false, "ready: r to queue"), add, () => {});
   await handleReadyPress(gated(true, "merged"), add, () => {});
   assert.deepEqual(calls, [364, 8227]);
+});
+
+test("readyFromDetail queues exactly the selected PR under its own row key", async () => {
+  const calls: [number, string, string | undefined][] = [];
+  const notices: string[] = [];
+  await readyFromDetail(
+    gated(true, "merged"),
+    8227,
+    undefined,
+    (pr, key, _label, repo) => {
+      calls.push([pr, key, repo]);
+      return Promise.resolve();
+    },
+    (text) => notices.push(text),
+  );
+  assert.deepEqual(calls, [[8227, "ENG-3938", undefined]]);
+  assert.match(notices[notices.length - 1], /#8227 ready to merge/);
+});
+
+test("readyFromDetail refuses a PR whose predecessor has not merged", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  await readyFromDetail(gated(false, "working"), 8227, undefined, (pr) => {
+    calls.push(pr);
+    return Promise.resolve();
+  }, (text) => notices.push(text));
+  assert.deepEqual(calls, []);
+  assert.match(notices[0], /#8227 waits for #364 \(hyperion-ai\) to merge/);
+});
+
+test("readyFromDetail honors the no-merge-queue refusal for that PR", async () => {
+  const notices: string[] = [];
+  const r = multi("working", "ready: merge manually");
+  await readyFromDetail(r, 364, EXTRA_REPO, () => Promise.reject(new Error("must not queue")), (text) => notices.push(text));
+  assert.equal(notices[0], MANUAL_MERGE_NOTICE);
 });

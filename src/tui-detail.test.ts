@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardRow } from "./events.ts";
-import { bindDetailKey, detailHeader, detailItems } from "./tui-detail.ts";
+import { bindDetailKey, detailHeader, detailItems, detailKeyAction } from "./tui-detail.ts";
 
 const EXTRA = "MatthewsREIS/hyperion-ai";
 
@@ -60,4 +60,13 @@ test("bindDetailKey opens on i and stays shut while another overlay is open", ()
   overlay = true;
   handler!();
   assert.equal(opened, 1);
+});
+
+test("detailKeyAction maps r to ready, R to review, and i, q or esc to close", () => {
+  assert.equal(detailKeyAction("r", { name: "r" }), "ready");
+  assert.equal(detailKeyAction("R", { name: "r" }), "review");
+  assert.equal(detailKeyAction("i", { name: "i" }), "close");
+  assert.equal(detailKeyAction("q", { name: "q" }), "close");
+  assert.equal(detailKeyAction("", { name: "escape" }), "close");
+  assert.equal(detailKeyAction("j", { name: "j" }), undefined);
 });

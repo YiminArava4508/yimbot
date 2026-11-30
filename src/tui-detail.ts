@@ -32,7 +32,16 @@ export function bindDetailKey(
   });
 }
 
-const HINT = "j/k move   enter open PR   esc close";
+const HINT = "j/k move   enter open   r ready   R review   esc close";
+
+export type DetailKeyAction = "ready" | "review" | "close";
+
+export function detailKeyAction(ch: string, key?: { name?: string }): DetailKeyAction | undefined {
+  if (ch === "r") return "ready";
+  if (ch === "R") return "review";
+  if (ch === "i" || ch === "q" || key?.name === "escape") return "close";
+  return undefined;
+}
 
 // A small box over the board listing the row's PRs. enter opens the selected
 // PR in the browser; esc, q or i closes it.
@@ -41,6 +50,8 @@ export function openDetail(opts: {
   row: BoardRow;
   codebaseName: string;
   onOpenPr: (pr: number, repo?: string) => void;
+  onReady: (pr: number, repo?: string) => void;
+  onReview: (pr: number, repo?: string) => void;
   onClose: () => void;
 }): void {
   const items = detailItems(opts.row, opts.codebaseName);
@@ -84,7 +95,19 @@ export function openDetail(opts: {
     if (item) opts.onOpenPr(item.pr, item.repo);
   });
   list.on("keypress", (ch: string, k: { name?: string }) => {
-    if (ch === "i" || ch === "q" || k?.name === "escape") close();
+    const action = detailKeyAction(ch, k);
+    if (!action) return;
+    if (action === "close") {
+      close();
+      return;
+    }
+    const item = items[list.selected];
+    if (!item) return;
+    if (action === "ready") opts.onReady(item.pr, item.repo);
+    else {
+      close();
+      opts.onReview(item.pr, item.repo);
+    }
   });
   list.focus();
   opts.screen.render();

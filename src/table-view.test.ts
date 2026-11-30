@@ -8,6 +8,8 @@ import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
 import {
   alignTables,
   titleBudget,
+  COLUMN_WIDTH,
+  COLUMN_PAD,
   applyOrder,
   BOARD_HEADER,
   boardTable,
@@ -32,17 +34,18 @@ const row = (over: Partial<BoardRow>): BoardRow => ({
 });
 
 const col = (name: string): number => BOARD_HEADER.indexOf(name);
+const t = (cell: string): string => cell.trimEnd();
 
 test("every pane shares one header, in one order", () => {
   assert.deepEqual(BOARD_HEADER, ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"]);
-  assert.deepEqual(boardTable([])[0], BOARD_HEADER);
+  assert.deepEqual(boardTable([])[0].map(t), BOARD_HEADER);
 });
 
 test("boardTable shows the PR number and the title", () => {
   const [, body] = boardTable([{ row: row({ pr: 481, title: "add column" }) }], 0, "gemini");
-  assert.equal(body[col("PR")], "#481");
-  assert.equal(boardTable([{ row: row({}) }], 0)[1][col("PR")], "");
-  assert.equal(body[col("TITLE")], "add column");
+  assert.equal(t(body[col("PR")]), "#481");
+  assert.equal(t(boardTable([{ row: row({}) }], 0)[1][col("PR")]), "");
+  assert.equal(t(body[col("TITLE")]), "add column");
 });
 
 test("boardTable counts the PRs of a grouped row and colors its status", () => {
@@ -51,8 +54,8 @@ test("boardTable counts the PRs of a grouped row and colors its status", () => {
     { pr: 364, repo: "MatthewsREIS/hyperion-ai", status: "working", terminal: false },
   ];
   const [, body] = boardTable([{ row: row({ pr: 8227, prs, status: "CI failing (+1)" }) }], 0, "gemini");
-  assert.equal(body[col("PR")], "2 PRs");
-  assert.match(body[col("STATUS")], /^\{red-fg\}CI failing \(\+1\)/);
+  assert.equal(t(body[col("PR")]), "2 PRs");
+  assert.match(t(body[col("STATUS")]), /^\{red-fg\}CI failing \(\+1\)/);
 });
 
 test("boardTable chips a typed row's title and leaves a code row's title bare", () => {
@@ -65,17 +68,17 @@ test("boardTable chips a typed row's title and leaves a code row's title bare", 
     ],
     0,
   );
-  assert.equal(research[col("TITLE")], "{magenta-fg}[research]{/magenta-fg} Decide retention for exports");
-  assert.equal(release[col("TITLE")], "{yellow-fg}[release]{/yellow-fg} Release checklist: flags");
-  assert.equal(plain[col("TITLE")], "add column");
-  assert.equal(pr[col("TITLE")], "{cyan-fg}[pr]{/cyan-fg} test extract coverage");
+  assert.equal(t(research[col("TITLE")]), "{magenta-fg}[research]{/magenta-fg} Decide retention for exports");
+  assert.equal(t(release[col("TITLE")]), "{yellow-fg}[release]{/yellow-fg} Release checklist: flags");
+  assert.equal(t(plain[col("TITLE")]), "add column");
+  assert.equal(t(pr[col("TITLE")]), "{cyan-fg}[pr]{/cyan-fg} test extract coverage");
 });
 
 test("boardTable truncates a long title so it cannot push the other columns off the pane", () => {
   const long = "a very long ticket title that keeps going well past any reasonable column width";
   const [, body] = boardTable([{ row: row({ title: long }) }], 0);
-  assert.ok(cellWidth(body[col("TITLE")]) <= 40);
-  assert.ok(body[col("TITLE")].endsWith("…"));
+  assert.ok(cellWidth(t(body[col("TITLE")])) <= 40);
+  assert.ok(t(body[col("TITLE")]).endsWith("…"));
 });
 
 test("columnAt maps an x offset onto the listtable's columns, gaps included", () => {
@@ -93,12 +96,12 @@ test("columnAt maps an x offset onto the listtable's columns, gaps included", ()
 
 test("boardTable DUR uses now - startTs for an active row", () => {
   const [, body] = boardTable([{ row: row({ startTs: 0, ts: 0 }) }], 65_000);
-  assert.equal(body[col("DUR")], "1m");
+  assert.equal(t(body[col("DUR")]), "1m");
 });
 
 test("boardTable DUR is frozen at ts - startTs for a terminal row", () => {
   const [, body] = boardTable([{ row: row({ terminal: true, startTs: 0, ts: 60_000 }) }], 999_999);
-  assert.equal(body[col("DUR")], "{grey-fg}1m{/grey-fg}");
+  assert.equal(t(body[col("DUR")]), "{grey-fg}1m{/grey-fg}");
 });
 
 test("boardTable puts the flag marker after the ticket and leaves unflagged rows without padding", () => {
@@ -106,9 +109,9 @@ test("boardTable puts the flag marker after the ticket and leaves unflagged rows
     [{ row: row({ label: "ENG-7", flagged: true, flagReasons: ["manual"] }) }, { row: row({ label: "ENG-7" }) }],
     0,
   );
-  assert.ok(flagged[col("TICKET")].endsWith(" {red-fg}⚑{/red-fg}"));
-  assert.ok(!plain[col("TICKET")].startsWith(" "));
-  assert.ok(!plain[col("TICKET")].includes("⚑"));
+  assert.ok(t(flagged[col("TICKET")]).endsWith(" {red-fg}⚑{/red-fg}"));
+  assert.ok(!t(plain[col("TICKET")]).startsWith(" "));
+  assert.ok(!t(plain[col("TICKET")]).includes("⚑"));
 });
 
 test("boardTable joins the flag reasons in the REASON cell", () => {
@@ -116,34 +119,34 @@ test("boardTable joins the flag reasons in the REASON cell", () => {
     [{ row: row({ flagged: true, flagReasons: ["input", "changes-requested"] }) }],
     0,
   );
-  assert.equal(body[col("REASON")], "{red-fg}input,changes-requested{/red-fg}");
+  assert.equal(t(body[col("REASON")]), "{red-fg}input,changes-requested{/red-fg}");
 });
 
 test("boardTable leaves the REASON cell blank when unflagged", () => {
   const [, body] = boardTable([{ row: row({}) }], 0);
-  assert.equal(body[col("REASON")], "");
+  assert.equal(t(body[col("REASON")]), "");
 });
 
 test("boardTable words a queue-conflict wait as PRs to land", () => {
   const [, body] = boardTable([{ row: row({ waitingOn: [8062, 8081], waitingKind: "landing" }) }], 0);
-  assert.equal(body[col("REASON")], "waiting on #8062, #8081 to land");
+  assert.equal(t(body[col("REASON")]), "waiting on #8062, #8081 to land");
 });
 
 test("boardTable words an overlap hold as held behind the PR (same files)", () => {
   const [, body] = boardTable([{ row: row({ waitingOn: [8090], waitingKind: "overlap" }) }], 0);
-  assert.equal(body[col("REASON")], "held behind #8090 (same files)");
+  assert.equal(t(body[col("REASON")]), "held behind #8090 (same files)");
 });
 
 test("boardTable adds the holder's note to the wait text", () => {
   const [, held] = boardTable([{ row: row({ waitingOn: [8090], waitingKind: "overlap", waitingNote: "needs approval" }) }], 0);
-  assert.equal(held[col("REASON")], "held behind #8090 (same files, needs approval)");
+  assert.equal(t(held[col("REASON")]), "held behind #8090 (same files, needs approval)");
   const [, landing] = boardTable([{ row: row({ waitingOn: [8062], waitingKind: "landing", waitingNote: "needs approval" }) }], 0);
-  assert.equal(landing[col("REASON")], "waiting on #8062 to land (needs approval)");
+  assert.equal(t(landing[col("REASON")]), "waiting on #8062 to land (needs approval)");
 });
 
 test("boardTable dims a terminal row's status", () => {
   const [, body] = boardTable([{ row: row({ status: "merged", terminal: true }) }], 0);
-  assert.equal(body[col("STATUS")], "{grey-fg}merged{/grey-fg}");
+  assert.equal(t(body[col("STATUS")]), "{grey-fg}merged{/grey-fg}");
 });
 
 const STATUS_COLORS: [string, string][] = [
@@ -168,13 +171,13 @@ const STATUS_COLORS: [string, string][] = [
 for (const [status, color] of STATUS_COLORS) {
   test(`boardTable colors the "${status}" status ${color}`, () => {
     const [, body] = boardTable([{ row: row({ status }) }], 0);
-    assert.equal(body[col("STATUS")], `{${color}-fg}${status}{/${color}-fg}`);
+    assert.equal(t(body[col("STATUS")]), `{${color}-fg}${status}{/${color}-fg}`);
   });
 }
 
 test("boardTable leaves an unmapped status uncolored", () => {
   const [, body] = boardTable([{ row: row({ status: "something new" }) }], 0);
-  assert.equal(body[col("STATUS")], "something new");
+  assert.equal(t(body[col("STATUS")]), "something new");
 });
 
 test("boardTable has no column past REASON", () => {
@@ -419,28 +422,50 @@ test("needsAttention reads through the grouped (+n) status suffix", () => {
 
 test("boardTable tints the TICKET cell so rows of one ticket match", () => {
   const [, a, b] = boardTable([{ row: row({ key: "ENG-7", label: "ENG-7" }) }, { row: row({ key: `ENG-7@acme/x`, label: "ENG-7" }) }], 0);
-  assert.match(a[col("TICKET")], /^\{#[0-9a-f]{6}-fg\}ENG-7\{\/#[0-9a-f]{6}-fg\}$/);
-  assert.equal(a[col("TICKET")], b[col("TICKET")]);
+  assert.match(t(a[col("TICKET")]), /^\{#[0-9a-f]{6}-fg\}ENG-7\{\/#[0-9a-f]{6}-fg\}$/);
+  assert.equal(t(a[col("TICKET")]), t(b[col("TICKET")]));
 });
 
-test("titleBudget gives the title what the other columns leave of the pane", () => {
-  const tables = [
-    [["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"], ["  ENG-3938", "x", "working (+1)", "#8227 gemini, #364 hyperion-ai", "6d 22h", ""]],
-    [["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"], ["  ENG-1", "y", "draft pr", "#5 gemini", "1m", ""]],
-  ];
-  const fixed = 10 + 12 + 30 + 6 + 0;
-  assert.equal(titleBudget(tables, 120), 120 - fixed - 10);
+test("titleBudget gives the title what the fixed columns and gaps leave of the pane", () => {
+  const fixed = COLUMN_WIDTH.TICKET + COLUMN_WIDTH.STATUS + COLUMN_WIDTH.PR + COLUMN_WIDTH.DUR;
+  const gaps = (BOARD_HEADER.length - 1) * (COLUMN_PAD + 1);
+  assert.equal(titleBudget(100), 100 - fixed - gaps);
 });
 
 test("titleBudget never goes below a readable minimum or above the cap", () => {
-  const tables = [[["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"], ["  ENG-1", "x", "working", "#1 gemini", "1m", ""]]];
-  assert.equal(titleBudget(tables, 20), 12);
-  assert.equal(titleBudget(tables, 400), 60);
+  assert.equal(titleBudget(20), 12);
+  assert.equal(titleBudget(400), 60);
+});
+
+test("every column keeps one width whatever the row holds, so a status change cannot shift the layout", () => {
+  const widthsOf = (r: Partial<BoardRow>) =>
+    boardTable([{ row: row(r) }], 0, "gemini", undefined, 30)[1].map(cellWidth);
+  const calm = widthsOf({ label: "ENG-1", status: "working", title: "x", pr: 5 });
+  const busy = widthsOf({
+    label: "ENG-3938",
+    status: "merge queue blocked",
+    title: "a title that is quite a bit longer than the column",
+    pr: 8227,
+    flagged: true,
+    flagReasons: ["manual"],
+    prs: [
+      { pr: 8227, status: "working", terminal: false },
+      { pr: 364, repo: "acme/x", status: "working", terminal: false },
+    ],
+  });
+  const fixedCols = ["TICKET", "TITLE", "STATUS", "PR", "DUR"].map((c) => BOARD_HEADER.indexOf(c));
+  for (const i of fixedCols) assert.equal(calm[i], busy[i], `${BOARD_HEADER[i]} width changed`);
+});
+
+test("boardTable cuts a status longer than its column with an ellipsis", () => {
+  const [, body] = boardTable([{ row: row({ status: "a status that is far too long for its column" }) }], 0);
+  assert.ok(cellWidth(body[col("STATUS")]) === COLUMN_WIDTH.STATUS);
+  assert.ok(t(body[col("STATUS")]).endsWith("…"));
 });
 
 test("boardTable fits titles to the given width", () => {
   const [, body] = boardTable([{ row: row({ title: "a title that is longer than twenty" }) }], 0, "gemini", undefined, 20);
-  assert.ok(cellWidth(body[col("TITLE")]) <= 20);
+  assert.ok(cellWidth(t(body[col("TITLE")])) <= 20);
 });
 
 test("boardTable counts a type chip inside the title width", () => {
@@ -451,6 +476,6 @@ test("boardTable counts a type chip inside the title width", () => {
     undefined,
     24,
   );
-  assert.ok(cellWidth(body[col("TITLE")]) <= 24, body[col("TITLE")]);
-  assert.match(body[col("TITLE")], /^\{magenta-fg\}\[research\]/);
+  assert.ok(cellWidth(t(body[col("TITLE")])) <= 24, t(body[col("TITLE")]));
+  assert.match(t(body[col("TITLE")]), /^\{magenta-fg\}\[research\]/);
 });

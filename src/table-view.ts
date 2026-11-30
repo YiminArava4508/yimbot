@@ -106,12 +106,13 @@ function waitText(r: BoardRow): string {
 export const BOARD_HEADER = ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"];
 
 const TITLE_MAX = 40;
-export const TITLE_UNCAPPED = 200;
+// Every column but TITLE (sized to the pane) and the last has one width, so a
+// cell changing its text can never move another column.
+export const COLUMN_WIDTH = { TICKET: 11, STATUS: 21, PR: 7, DUR: 7 };
 // Blessed adds this many spaces to every column plus one separator, so a gap is COLUMN_PAD + 1.
 export const COLUMN_PAD = 1;
 const TITLE_MIN = 12;
 const TITLE_CAP = 60;
-const REASON_RESERVE = 0;
 const FLAG_MARK = " {red-fg}⚑{/red-fg}";
 
 export const PR_COLUMN = BOARD_HEADER.indexOf("PR");
@@ -147,14 +148,18 @@ function titleFitted(r: BoardRow, max: number, words: string[]): string {
   return titleCell({ key: r.key, title: fitCell(title, Math.max(1, max - chip)) }, words);
 }
 
+const padTo = (cell: string, width: number): string => cell + " ".repeat(Math.max(0, width - cellWidth(cell)));
+
 function ticketCell(r: BoardRow): string {
-  return `${tintTicket(r.label, r.key, r.terminal)}${isFlagged(r) ? FLAG_MARK : ""}`;
+  const room = COLUMN_WIDTH.TICKET - (isFlagged(r) ? cellWidth(FLAG_MARK) : 0);
+  return `${tintTicket(fitCell(r.label, room), r.key, r.terminal)}${isFlagged(r) ? FLAG_MARK : ""}`;
 }
 
 function statusCell(row: Pick<BoardRow, "status" | "terminal">): string {
-  if (row.terminal) return grey(row.status);
+  const text = fitCell(row.status, COLUMN_WIDTH.STATUS);
+  if (row.terminal) return grey(text);
   const color = STATUS_COLOR[baseStatus(row.status)];
-  return color ? `{${color}-fg}${row.status}{/${color}-fg}` : row.status;
+  return color ? `{${color}-fg}${text}{/${color}-fg}` : text;
 }
 
 export function boardTable(
@@ -167,15 +172,17 @@ export function boardTable(
   const body = entries.map(({ row: r }) => {
     const durMs = r.terminal ? r.ts - r.startTs : now - r.startTs;
     return [
-      ticketCell(r),
-      titleFitted(r, titleMax, words),
-      statusCell(r),
-      prCountCell(r),
-      dimWhenDone(r.terminal, fmtDuration(durMs)),
+      padTo(ticketCell(r), COLUMN_WIDTH.TICKET),
+      padTo(titleFitted(r, titleMax, words), titleMax),
+      padTo(statusCell(r), COLUMN_WIDTH.STATUS),
+      padTo(prCountCell(r), COLUMN_WIDTH.PR),
+      padTo(dimWhenDone(r.terminal, fmtDuration(durMs)), COLUMN_WIDTH.DUR),
       reasonCell(r),
     ];
   });
-  return [BOARD_HEADER, ...body];
+  const widths = [COLUMN_WIDTH.TICKET, titleMax, COLUMN_WIDTH.STATUS, COLUMN_WIDTH.PR, COLUMN_WIDTH.DUR];
+  const header = BOARD_HEADER.map((h, i) => (i < widths.length ? padTo(h, widths[i]) : h));
+  return [header, ...body];
 }
 
 // blessed sizes each table's columns from that table's own rows, so three panes
@@ -183,24 +190,13 @@ export function boardTable(
 // the widest cell in its column across ALL the tables and each pane computes the
 // same maxes, which is what puts the columns on the same offsets. An empty pane
 // still has its header row, so it lines up too.
-// What TITLE may take of a pane: its inner width less the widest other cell in
-// every column (across all panes, as alignTables will pad them) and the one
-// space between columns. REASON is the last column and may run off the edge,
-// so it takes no share.
-export function titleBudget(tables: string[][][], innerWidth: number): number {
-  const titleIdx = BOARD_HEADER.indexOf("TITLE");
-  const reasonIdx = BOARD_HEADER.indexOf("REASON");
-  const widths = BOARD_HEADER.map(() => 0);
-  for (const table of tables) {
-    for (const row of table) {
-      row.forEach((cell, i) => {
-        widths[i] = Math.max(widths[i], cellWidth(cell));
-      });
-    }
-  }
-  const others = widths.reduce((sum, w, i) => (i === titleIdx || i === reasonIdx ? sum : sum + w), 0);
+// What TITLE may take of a pane: its inner width less the fixed columns and
+// the gaps between all columns. REASON is the last column and may run off the
+// edge, so it takes no share.
+export function titleBudget(innerWidth: number): number {
+  const fixed = Object.values(COLUMN_WIDTH).reduce((sum, w) => sum + w, 0);
   const gaps = (BOARD_HEADER.length - 1) * (COLUMN_PAD + 1);
-  return Math.min(TITLE_CAP, Math.max(TITLE_MIN, innerWidth - others - gaps - REASON_RESERVE));
+  return Math.min(TITLE_CAP, Math.max(TITLE_MIN, innerWidth - fixed - gaps));
 }
 
 export function alignTables(tables: string[][][]): string[][][] {

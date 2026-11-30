@@ -58,30 +58,38 @@ export function prCell(row: Pick<BoardRow, "pr" | "prs" | "terminal">, maxWidth 
   return row.prs.map((p) => (p.terminal && !row.terminal ? grey(token(p)) : token(p))).join(" ");
 }
 
-// The table's PR cell: each PR paired with its repo, e.g. "#8227 gemini, #364 hyperion-ai",
-// numbered when the row declares an order. A merged member greys while the row
-// is open; past maxWidth the list collapses to the first pair and a +N count.
-export function prRepoCell(
-  row: Pick<BoardRow, "pr" | "repo" | "prs" | "terminal">,
+export type PrDetail = {
+  pr: number;
+  repo: string | undefined;
+  repoName: string;
+  status: string;
+  order: string;
+  note: string;
+};
+
+const ordinal = (n: number): string => {
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${suffix}`;
+};
+
+// One entry per PR on a row, for the detail modal: where it lives, what it is
+// doing, where it sits in the merge order and what it must wait for.
+export function prDetails(
+  row: Pick<BoardRow, "pr" | "repo" | "prs" | "status" | "terminal">,
   codebaseName: string,
-  maxWidth = Infinity,
-): string {
-  const members: PrRef[] = row.prs?.length
-    ? row.prs
-    : row.pr != null
-      ? [{ pr: row.pr, repo: row.repo, status: "", terminal: false }]
-      : [];
-  if (members.length === 0) return "";
-  const token = (p: PrRef) => (p.order == null ? `#${p.pr}` : `${p.order}:#${p.pr}`);
-  const repoName = (p: PrRef) => repoNameOf(p.repo, codebaseName);
-  const plain = members.map((p) => `${token(p)} ${repoName(p)}`);
-  if (plain.join(", ").length > maxWidth) return `${plain[0]} +${members.length - 1}`;
-  return members
-    .map((p) => {
-      if (p.terminal && !row.terminal) return grey(`${token(p)} ${repoName(p)}`);
-      return `${token(p)} ${dimWhenDone(row.terminal, repoName(p))}`;
-    })
-    .join(", ");
+): PrDetail[] {
+  if (row.prs?.length) {
+    return row.prs.map((p) => ({
+      pr: p.pr,
+      repo: p.repo,
+      repoName: repoNameOf(p.repo, codebaseName),
+      status: p.status,
+      order: p.order == null ? "" : ordinal(p.order),
+      note: p.after?.length ? `after ${p.after.map((a) => `#${a.pr}`).join(", ")}` : "",
+    }));
+  }
+  if (row.pr == null) return [];
+  return [{ pr: row.pr, repo: row.repo, repoName: repoNameOf(row.repo, codebaseName), status: row.status, order: "", note: "" }];
 }
 
 export function repoCell(row: Pick<BoardRow, "pr" | "repo" | "prs">, codebaseName: string): string {

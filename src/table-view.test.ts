@@ -38,19 +38,20 @@ test("every pane shares one header, in one order", () => {
   assert.deepEqual(boardTable([])[0], BOARD_HEADER);
 });
 
-test("boardTable pairs the PR with its repo and shows the title", () => {
+test("boardTable shows the PR number and the title", () => {
   const [, body] = boardTable([{ row: row({ pr: 481, title: "add column" }) }], 0, "gemini");
-  assert.equal(body[col("PR")], "#481 gemini");
+  assert.equal(body[col("PR")], "#481");
+  assert.equal(boardTable([{ row: row({}) }], 0)[1][col("PR")], "");
   assert.equal(body[col("TITLE")], "add column");
 });
 
-test("boardTable pairs every PR of a grouped row with its repo, in order, and colors its status", () => {
+test("boardTable lists every PR number of a grouped row and colors its status", () => {
   const prs = [
     { pr: 8227, status: "CI failing", terminal: false },
     { pr: 364, repo: "MatthewsREIS/hyperion-ai", status: "working", terminal: false },
   ];
   const [, body] = boardTable([{ row: row({ pr: 8227, prs, status: "CI failing (+1)" }) }], 0, "gemini");
-  assert.equal(body[col("PR")], "#8227 gemini, #364 hyperion-ai");
+  assert.equal(body[col("PR")], "#8227 #364");
   assert.match(body[col("STATUS")], /^\{red-fg\}CI failing \(\+1\)/);
 });
 
@@ -90,15 +91,6 @@ test("columnAt maps an x offset onto the listtable's columns, gaps included", ()
   assert.equal(columnAt(maxes, -1), -1);
 });
 
-test("boardTable names the repo beside the PR: the slug name for an extra repo, the codebase name otherwise, nothing without a PR", () => {
-  const extra = boardTable([{ row: row({ pr: 1507, repo: "acme/terraform-x" }) }], 0, "gemini")[1];
-  assert.equal(extra[col("PR")], "#1507 terraform-x");
-  const codebase = boardTable([{ row: row({ pr: 5970 }) }], 0, "gemini")[1];
-  assert.equal(codebase[col("PR")], "#5970 gemini");
-  const none = boardTable([{ row: row({}) }], 0, "gemini")[1];
-  assert.equal(none[col("PR")], "");
-});
-
 test("boardTable DUR uses now - startTs for an active row", () => {
   const [, body] = boardTable([{ row: row({ startTs: 0, ts: 0 }) }], 65_000);
   assert.equal(body[col("DUR")], "1m");
@@ -107,13 +99,6 @@ test("boardTable DUR uses now - startTs for an active row", () => {
 test("boardTable DUR is frozen at ts - startTs for a terminal row", () => {
   const [, body] = boardTable([{ row: row({ terminal: true, startTs: 0, ts: 60_000 }) }], 999_999);
   assert.equal(body[col("DUR")], "{grey-fg}1m{/grey-fg}");
-});
-
-test("boardTable greys the repo beside the PR only on a terminal row", () => {
-  const live = boardTable([{ row: row({ pr: 1, repo: "acme/terraform-x" }) }], 0, "gemini")[1];
-  assert.equal(live[col("PR")], "#1 terraform-x");
-  const done = boardTable([{ row: row({ pr: 1, repo: "acme/terraform-x", terminal: true }) }], 0, "gemini")[1];
-  assert.equal(done[col("PR")], "#1 {grey-fg}terraform-x{/grey-fg}");
 });
 
 test("boardTable puts the flag marker after the ticket and leaves unflagged rows without padding", () => {

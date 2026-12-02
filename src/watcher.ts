@@ -881,6 +881,7 @@ export type WatcherConfig = {
   selfImprove: {
     repoRoot: string;
     hour: number;
+    reapStaleMs: number;
     jobEnabled: (job: SelfImproveJob) => boolean;
     prForBranch: (branch: string) => Promise<number | null>;
     openSelfImprovePrs: () => Promise<number>;
@@ -2214,7 +2215,7 @@ export function startWatcher(config: WatcherConfig): () => void {
         markStarted: (job) =>
           emitEvent({ kind: "self_improve_started", key: selfImproveKey(job), label: job.label, title: job.label }),
         markDone: (job, pr) => emitStatus(selfImproveDoneEvent(job, pr)),
-        reapStaleMs: config.reapStaleMs,
+        reapStaleMs: selfImprove.reapStaleMs,
         log: (msg) => console.log(`[self-improve] ${msg}`),
       }
     : null;

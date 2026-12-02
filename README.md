@@ -350,7 +350,7 @@ flowchart TD
   typecheck and every test stay green. The session opens one **draft** PR on yimbot
   `master` and exits, or logs `nothing to change` and exits; the daemon then closes
   the session and removes its worktree. A session that runs past
-  `YIMBOT_FIX_REAP_STALE_MINUTES` is reaped. One job runs at a time, and nothing starts
+  `SELF_IMPROVE_REAP_STALE_MINUTES` (default 240) is reaped. One job runs at a time, and nothing starts
   while a previous self-improvement PR is open or the disk guard is holding. Jobs run
   only on the master machine (see **Master mode**). Only the master merges these PRs,
   through its master merge step; otherwise you review each draft. Each job

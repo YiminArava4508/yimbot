@@ -1,6 +1,6 @@
 ---
 name: self-improve-contract
-description: Use when a yimbot self-improvement job skill (such as dead-code-scan) runs in a self-improve-* session, to apply the shared rules: narrow scope, prove or skip, verify, open one draft PR, then exit.
+description: Use when a yimbot self-improvement job skill (such as dead-code-scan) runs in a self-improve-* session, to apply the shared rules: narrow scope, prove or skip, verify, open one draft PR, then end the session.
 ---
 
 # Self-improvement contract
@@ -20,7 +20,7 @@ you what kind of change to make. These rules apply to every job.
    caused it and run again. If you cannot tell which change broke it, revert
    everything and go to step 4 as "nothing changed".
 4. **Ship.**
-   - Nothing changed: remove nothing yourself, print `nothing to change`, then exit claude.
+   - Nothing changed: remove nothing yourself, print `nothing to change`, then end the session with the kill-session line from your seed prompt.
      The daemon deletes the worktree and branch.
    - Something changed: commit with a one-line message saying what and why (no
      em dashes, no mention of Claude or AI, no `Co-Authored-By`), then
@@ -28,5 +28,5 @@ you what kind of change to make. These rules apply to every job.
      against `master`. Always a new PR, never reopen a closed one.
      Never mark it ready, never request review, never add the `ready-to-merge` label.
    - PR body: under 10 lines. What was removed or changed and the evidence for each.
-5. **Hand off.** Print the PR URL, then exit claude. The daemon sees the PR,
+5. **Hand off.** Print the PR URL, then end the session with the kill-session line from your seed prompt (you cannot exit claude yourself). The daemon sees the PR,
    closes this session and removes the worktree. Do not clean up yourself.

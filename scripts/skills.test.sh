@@ -83,7 +83,7 @@ C="$SK/self-improve-contract/SKILL.md"
 frontmatter_ok self-improve-contract
 has "$C" "gh pr create --draft" "contract opens draft PRs"
 has "$C" "Never mark it ready" "contract never marks ready"
-has "$C" "exit claude" "contract ends the session"
+has "$C" "kill-session" "contract ends the session"
 has "$C" "Prove or skip" "contract skips unproven changes"
 has "$C" "pnpm typecheck" "contract verifies with typecheck"
 

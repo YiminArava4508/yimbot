@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { freshSelfImproveState, selfImproveOnce, selfImproveSessionName, type SelfImproveDeps } from "./self-improve.ts";
+import { freshSelfImproveState, selfImproveOnce, selfImproveReapStaleMinutes, selfImproveSessionName, type SelfImproveDeps } from "./self-improve.ts";
 import type { SelfImproveJob } from "./self-improve-jobs.ts";
 
 const jobA: SelfImproveJob = { id: "a", skill: "a", settingKey: "A", cadence: "daily", hour: 0, label: "job a" };
@@ -290,4 +290,12 @@ test("does not spawn when removing the leftover worktree throws, and logs it", a
   await selfImproveOnce(freshSelfImproveState(), h.deps);
   assert.equal(h.calls.filter((c) => c.startsWith("spawn:")).length, 0);
   assert.match(h.logs[h.logs.length - 1], /locked/);
+});
+
+test("selfImproveReapStaleMinutes defaults to 240 and rejects bad values", () => {
+  assert.equal(selfImproveReapStaleMinutes(undefined), 240);
+  assert.equal(selfImproveReapStaleMinutes(""), 240);
+  assert.equal(selfImproveReapStaleMinutes("30"), 30);
+  assert.throws(() => selfImproveReapStaleMinutes("0"), /SELF_IMPROVE_REAP_STALE_MINUTES/);
+  assert.throws(() => selfImproveReapStaleMinutes("abc"), /SELF_IMPROVE_REAP_STALE_MINUTES/);
 });

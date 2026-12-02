@@ -12,6 +12,7 @@ export type MasterMergeDeps = {
   unresolved: (n: number) => Promise<UnresolvedInfo>;
   prState: (n: number) => Promise<PrState>;
   changesRequested: (n: number) => Promise<boolean>;
+  files: (n: number) => Promise<{ headSha: string; files: string[] }>;
   diff: (n: number) => Promise<string>;
   review: (prompt: string) => Promise<string>;
   comment: (n: number, body: string) => Promise<void>;
@@ -28,6 +29,31 @@ type State = Record<string, MasterMergeEntry>;
 
 const MAX_ATTEMPTS = 3;
 
+// Paths a self-merged PR must not touch: the CI and merge gates and the code
+// that wires and feeds them, the self-improve jobs, and the build and test
+// config. A human merges those.
+const PROTECTED_PATHS = [
+  /^\.github\//,
+  /^\.claude\//,
+  /^src\/master[-.]/,
+  /^src\/self-improve/,
+  /^src\/(daemon|gh)\.ts$/,
+  /^scripts\//,
+  /^skills\//,
+  /^package\.json$/,
+  /^pnpm-/,
+  /^tsconfig/,
+];
+
+// gh lists at most 100 files per PR, so a list that long may be cut short.
+const MAX_LISTED_FILES = 100;
+
+function protectedPathFailure(files: string[]): string | null {
+  if (files.length >= MAX_LISTED_FILES) return "too many files to check for protected paths, a human must merge it";
+  const hit = files.find((f) => PROTECTED_PATHS.some((re) => re.test(f)));
+  return hit ? `protected path ${hit}` : null;
+}
+
 function gateFailure(pr: YimbotPr, checks: ChecksInfo, mergeable: MergeableInfo): string | null {
   if (checks.headSha !== pr.headSha || mergeable.headSha !== pr.headSha) return "head sha moved";
   if (checks.state !== "passing") return `CI ${checks.state}`;
@@ -40,6 +66,16 @@ async function passGates(pr: YimbotPr, deps: MasterMergeDeps): Promise<PrState |
   const failure = gateFailure(pr, await deps.checks(pr.number), await deps.mergeable(pr.number));
   if (failure) {
     deps.log(`master: #${pr.number} skipped: ${failure}`);
+    return null;
+  }
+  const listed = await deps.files(pr.number);
+  if (listed.headSha !== pr.headSha) {
+    deps.log(`master: #${pr.number} skipped: head sha moved`);
+    return null;
+  }
+  const pathFailure = protectedPathFailure(listed.files);
+  if (pathFailure) {
+    deps.log(`master: #${pr.number} skipped: ${pathFailure}`);
     return null;
   }
   const unresolved = await deps.unresolved(pr.number);

@@ -627,6 +627,7 @@ export async function startDaemon(): Promise<() => void> {
         unresolved: (n) => unresolvedThreadInfo(selfRun, selfSlug, n, masterAccess.login),
         prState: (n) => prState(selfRun, n),
         changesRequested: async (n) => (await humanChangesRequested(selfRun, n, new Set())).requested,
+        files: (n) => prFiles(selfRun, n),
         diff: (n) => prDiff(selfRun, n),
         review: reviewRun,
         comment: (n, body) => commentOnPr(selfRun, n, body),

@@ -12,6 +12,8 @@ function pr(number: number, over: Partial<YimbotPr> = {}): YimbotPr {
   return { number, headRefName: `feat/pr-${number}`, isDraft: false, author: "bot", headSha: `sha${number}`, ...over };
 }
 
+const listed = (files: string[]) => async (n: number) => ({ headSha: `sha${n}`, files });
+
 function setup(prs: YimbotPr[], over: Partial<MasterMergeDeps> = {}) {
   const calls: string[] = [];
   const logs: string[] = [];
@@ -32,6 +34,7 @@ function setup(prs: YimbotPr[], over: Partial<MasterMergeDeps> = {}) {
     }),
     prState: async (): Promise<PrState> => ({ labels: [], isDraft: false, approved: false, changesRequested: false }),
     changesRequested: async () => false,
+    files: async (n) => ({ headSha: shaOf(n), files: ["src/foo.ts"] }),
     diff: async (n) => `diff for ${n}`,
     review: async () => {
       calls.push("review");
@@ -391,4 +394,73 @@ test("findings comment neutralises @ mentions", async () => {
   assert.equal(bodies.length, 1);
   assert.ok(!/@[A-Za-z0-9]/.test(bodies[0]));
   assert.ok(bodies[0].includes("alice"));
+});
+
+test("a PR touching a CI workflow is never merged or reviewed", async () => {
+  const h = setup([pr(1)], { files: listed(["src/foo.ts", ".github/workflows/ci.yml"]) });
+  await masterMergeOnce(h.deps);
+  assert.deepEqual(h.calls, []);
+  assert.ok(h.logs.some((l) => l.includes("protected path .github/workflows/ci.yml")));
+});
+
+test("a PR touching the master code or its tests is never merged", async () => {
+  for (const file of ["src/master-merge.ts", "src/master.test.ts", "src/master-review.ts"]) {
+    const h = setup([pr(1)], { files: listed([file]) });
+    await masterMergeOnce(h.deps);
+    assert.deepEqual(h.calls, [], file);
+  }
+});
+
+test("a PR touching scripts or skills is never merged", async () => {
+  for (const file of ["scripts/new-session.sh", "skills/dead-code-scan/SKILL.md"]) {
+    const h = setup([pr(1)], { files: listed([file]) });
+    await masterMergeOnce(h.deps);
+    assert.deepEqual(h.calls, [], file);
+  }
+});
+
+test("a PR touching only unprotected paths still merges", async () => {
+  const h = setup([pr(1)], { files: listed(["src/events.ts", "src/mastery.ts", "README.md"]) });
+  await masterMergeOnce(h.deps);
+  assert.deepEqual(h.calls, ["review", "merge:1:sha1", "merged:1"]);
+});
+
+test("a failed file lookup skips the PR", async () => {
+  const h = setup([pr(1)], {
+    files: async () => {
+      throw new Error("gh down");
+    },
+  });
+  await masterMergeOnce(h.deps);
+  assert.deepEqual(h.calls, []);
+});
+
+test("a file list that may be truncated skips the PR", async () => {
+  const h = setup([pr(1)], { files: listed(Array.from({ length: 100 }, (_, i) => `src/f${i}.ts`)) });
+  await masterMergeOnce(h.deps);
+  assert.deepEqual(h.calls, []);
+  assert.ok(h.logs.some((l) => l.includes("too many files")));
+});
+
+test("a protected path added while the review ran blocks the merge", async () => {
+  let lookups = 0;
+  const h = setup([pr(1)], {
+    files: async (n) => ({ headSha: `sha${n}`, files: ++lookups === 1 ? ["src/foo.ts"] : ["src/foo.ts", "src/master.ts"] }),
+  });
+  await masterMergeOnce(h.deps);
+  assert.deepEqual(h.calls, ["review"]);
+});
+
+test("a PR whose file list belongs to a different head is skipped", async () => {
+  const h = setup([pr(1)], { files: async () => ({ headSha: "other", files: ["src/foo.ts"] }) });
+  await masterMergeOnce(h.deps);
+  assert.deepEqual(h.calls, []);
+});
+
+test("a PR touching the wiring, build config or self-improve code is never merged", async () => {
+  for (const file of ["src/daemon.ts", "src/gh.ts", "src/self-improve-jobs.ts", "package.json", "pnpm-lock.yaml", "tsconfig.json", ".claude/settings.json"]) {
+    const h = setup([pr(1)], { files: listed([file]) });
+    await masterMergeOnce(h.deps);
+    assert.deepEqual(h.calls, [], file);
+  }
 });

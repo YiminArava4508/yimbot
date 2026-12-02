@@ -26,6 +26,15 @@ export type SelfImproveDeps = {
   log: (msg: string) => void;
 };
 
+// A self-improve run type-checks after each change and then runs every suite,
+// so it gets a longer limit than a PR fix session.
+export function selfImproveReapStaleMinutes(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return 240;
+  const minutes = Number(raw);
+  if (!Number.isFinite(minutes) || minutes <= 0) throw new Error("SELF_IMPROVE_REAP_STALE_MINUTES must be a positive number");
+  return minutes;
+}
+
 export type SelfImproveState = { inFlight: Map<string, { branch: string; startedAt: number }> };
 
 export function freshSelfImproveState(): SelfImproveState {

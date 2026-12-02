@@ -24,7 +24,8 @@ self_improve_args_safe() {
 }
 
 # The pane runs a shell; ending it with `exit` after claude makes the tmux
-# session end when claude does, so the daemon sees a finished run.
+# session end when claude does. An interactive claude cannot quit itself, so the
+# seed prompt also has it kill the session when it is done.
 self_improve_launch_line() {
   printf '%s "%s"; exit' "$1" "$2"
 }
@@ -32,8 +33,8 @@ self_improve_launch_line() {
 # Pure; unit-tested via sourcing.
 self_improve_seed_prompt() {
   local job=$1 skill=$2
-  printf 'Invoke the %s skill now. It follows the self-improve-contract skill: do exactly that job, verify, open a draft PR only if something changed, then exit claude. Job id: %s.' \
-    "$skill" "$job"
+  printf 'Invoke the %s skill now. It follows the self-improve-contract skill: do exactly that job, verify, open a draft PR only if something changed, then end the session by running this command (single quotes are not part of it): %s. Job id: %s.' \
+    "$skill" "'tmux kill-session -t =$(self_improve_session_name "$job")'" "$job"
 }
 
 # Source-guard: tests source this file for the helpers above.

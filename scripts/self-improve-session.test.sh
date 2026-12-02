@@ -20,6 +20,9 @@ assert_eq "$(self_improve_branch dead-code-scan 2026-11-24)" "chore/self-improve
 SEED=$(self_improve_seed_prompt dead-code-scan dead-code-scan)
 assert_eq "$(printf '%s' "$SEED" | grep -c 'dead-code-scan skill')" "1" "seed invokes the job skill"
 assert_eq "$(printf '%s' "$SEED" | grep -c 'self-improve-contract')" "1" "seed names the contract skill"
+assert_eq "$(printf '%s' "$SEED" | grep -c "'tmux kill-session -t =self-improve-dead-code-scan'")" "1" "seed gives the exact kill-session line, single-quoted so the launch line's double quotes stay balanced"
+assert_eq "$(printf '%s' "$SEED" | grep -c '"')" "0" "seed holds no double quotes"
+assert_eq "$(printf '%s' "$SEED" | grep -c 'exit claude')" "0" "seed never asks claude to exit itself"
 
 self_improve_args_safe dead-code-scan chore/self-improve-dead-code-scan-2026-11-24
 assert_eq "$?" "0" "args_safe allows a job id and branch"

@@ -14,6 +14,7 @@ import { parseMaxEstimate } from "./claim.ts";
 import { deriveKey, emitEvent, pinEventsLog, prRowKey } from "./events.ts";
 import { codebasePath as requireCodebasePath, envCsvSet, envOr } from "./env.ts";
 import { isOff } from "./settings-model.ts";
+import { selfImproveReapStaleMinutes } from "./self-improve.ts";
 import { NO_MASTER_ACCESS, YIMBOT_REPO, isOn, isYimbotRepo, masterAuthors, masterMergeEnabled, masterStatus, selfImproveAllowed } from "./master.ts";
 import { masterFindingsEvent, masterMergedEvent, type MasterMergeDeps } from "./master-merge.ts";
 import { loadMasterMergeState, saveMasterMergeState } from "./master-merge-state.ts";
@@ -596,6 +597,7 @@ export async function startDaemon(): Promise<() => void> {
     prReview && selfImproveAllowed(autoSelfImprove, master.master)
       ? {
           repoRoot: yimbotRepoRoot(),
+          reapStaleMs: selfImproveReapStaleMinutes(process.env.SELF_IMPROVE_REAP_STALE_MINUTES) * 60 * 1000,
           hour: Number.isInteger(selfImproveHour) && selfImproveHour >= 0 && selfImproveHour <= 23 ? selfImproveHour : 0,
           jobEnabled: (job: { settingKey: string }) => !isOff(envOr(job.settingKey, "true")),
           prForBranch: (branch: string) => prNumberForBranch(selfRun, branch),

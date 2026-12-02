@@ -307,11 +307,60 @@ build_claude_cmd() {
   printf '%s' "$cmd"
 }
 
+# Reject, for unattended sessions in checkout DIR, every project MCP server
+# (.mcp.json) that nobody has enabled or disabled yet. Claude Code otherwise
+# opens a "New MCP server found" dialog at startup that no one will answer: the
+# session never reads its seed prompt and sits there forever (2026-11-25, when
+# the codebase added a server, every launch after it stalled). Rejecting rather
+# than approving keeps an unattended session off servers a person opted out of
+# (prod databases, logins it cannot complete); servers the repo enables in its
+# shared settings, or that were approved for this path, are left alone.
+# Writes DIR/.claude/settings.local.json (gitignored by convention) and prints
+# the names it rejected. Best-effort: never blocks a launch.
+reject_unapproved_mcp_servers() {
+  local dir=$1
+  [ -f "$dir/.mcp.json" ] || return 0
+  if ! command -v node >/dev/null 2>&1; then
+    log "WARN: node not found; cannot pre-answer MCP server prompts in $dir"
+    return 0
+  fi
+  # shellcheck disable=SC2016
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const [dir, userConfig] = process.argv.slice(1);
+    const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
+    const tryRead = (p) => { try { return read(p); } catch { return {}; } };
+    const servers = Object.keys(tryRead(path.join(dir, ".mcp.json")).mcpServers ?? {});
+    const localPath = path.join(dir, ".claude", "settings.local.json");
+    // An unreadable local file is left untouched rather than clobbered.
+    const local = fs.existsSync(localPath) ? read(localPath) : {};
+    const projects = tryRead(userConfig).projects ?? {};
+    let real = dir;
+    try { real = fs.realpathSync(dir); } catch {}
+    const scopes = [tryRead(path.join(dir, ".claude", "settings.json")), local, projects[dir] ?? {}, projects[real] ?? {}];
+    if (scopes.some((s) => s.enableAllProjectMcpServers === true)) process.exit(0);
+    const decided = new Set(scopes.flatMap((s) => [...(s.enabledMcpjsonServers ?? []), ...(s.disabledMcpjsonServers ?? [])]));
+    const add = servers.filter((s) => !decided.has(s));
+    if (add.length === 0) process.exit(0);
+    local.disabledMcpjsonServers = [...(local.disabledMcpjsonServers ?? []), ...add];
+    fs.mkdirSync(path.dirname(localPath), { recursive: true });
+    fs.writeFileSync(localPath, JSON.stringify(local, null, 2) + "\n");
+    console.log(add.join(" "));
+  ' "$dir" "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null ||
+    log "WARN: could not pre-answer MCP server prompts in $dir"
+}
+
 # Launch Claude in a tmux target (session:window), seeding the ticket/PR prompt
 # when the session name is recognized. In resume mode no seed is sent: --continue
 # reopens the prior conversation and a fresh prompt would restart the work.
 launch_claude_in() {
   local target=$1
+  local dir rejected
+  dir=$(tmux display-message -p -t "$target" '#{pane_current_path}' 2>/dev/null)
+  if [ -n "$dir" ]; then
+    rejected=$(reject_unapproved_mcp_servers "$dir")
+    [ -n "$rejected" ] && log "Rejected unapproved MCP servers for this checkout: $rejected"
+  fi
   local cmd
   cmd=$(build_claude_cmd)
   local prompt=""

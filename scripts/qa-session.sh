@@ -70,6 +70,7 @@ WIN_ID=$(tmux new-session -d -s "$SESSION" -c "$CODEBASE_PATH" -P -F '#{window_i
 tmux rename-window -t "$WIN_ID" Claude
 
 PROMPT=$(qa_seed_prompt "$ID_UPPER" "$NONPROD_URL" "$CHILDREN" "$PRS")
+reject_unapproved_mcp_servers "$CODEBASE_PATH" >/dev/null
 CMD=$(build_claude_cmd)
 tmux send-keys -t "$WIN_ID" "$CMD \"$PROMPT\"" C-m
 echo "Created QA session '$SESSION' for $ID_UPPER"

@@ -280,4 +280,28 @@ assert_eq "$(grep -c 'emit_hook_event input_received' "$SETTINGS_JSON")" "1" "Us
 SESSION_END_CMD=$(node -e 'process.stdout.write(require(process.argv[1]).hooks.SessionEnd[0].hooks[0].command)' "$SETTINGS_JSON")
 assert_eq "$(printf '%s' "$SESSION_END_CMD" | grep -c 'emit_hook_event session_ended')" "1" "SessionEnd hook emits session_ended"
 
+# reject_unapproved_mcp_servers: every .mcp.json server nobody enabled or
+# disabled is rejected in the checkout's settings.local.json, so the "New MCP
+# server found" dialog never stalls an unattended launch.
+MCP_TMP=$(mktemp -d)
+MCP_HOME=$(mktemp -d)
+mkdir -p "$MCP_TMP/.claude"
+printf '%s' '{"mcpServers":{"figma":{},"graphiti":{},"prod-db":{},"kept-off":{}}}' > "$MCP_TMP/.mcp.json"
+printf '%s' '{"enabledMcpjsonServers":["figma"]}' > "$MCP_TMP/.claude/settings.json"
+printf '%s' '{"permissions":{"allow":["Bash(ls:*)"]},"disabledMcpjsonServers":["kept-off"]}' > "$MCP_TMP/.claude/settings.local.json"
+printf '{"projects":{"%s":{"enabledMcpjsonServers":["prod-db"]}}}' "$MCP_TMP" > "$MCP_HOME/.claude.json"
+assert_eq "$(CLAUDE_CONFIG_DIR=$MCP_HOME reject_unapproved_mcp_servers "$MCP_TMP")" "graphiti" "rejects only the undecided server"
+assert_eq "$(node -e 'const s=require(process.argv[1]); process.stdout.write(s.disabledMcpjsonServers.join(",")+"|"+s.permissions.allow[0])' "$MCP_TMP/.claude/settings.local.json")" "kept-off,graphiti|Bash(ls:*)" "appends to the local settings, keeping what was there"
+assert_eq "$(CLAUDE_CONFIG_DIR=$MCP_HOME reject_unapproved_mcp_servers "$MCP_TMP")" "" "a second launch has nothing left to reject"
+printf '%s' '{"enableAllProjectMcpServers":true}' > "$MCP_TMP/.claude/settings.json"
+rm "$MCP_TMP/.claude/settings.local.json"
+assert_eq "$(CLAUDE_CONFIG_DIR=$MCP_HOME reject_unapproved_mcp_servers "$MCP_TMP")" "" "leaves a checkout that approves all servers alone"
+assert_eq "$([ -e "$MCP_TMP/.claude/settings.local.json" ] && echo written || echo absent)" "absent" "writes nothing when there is nothing to reject"
+printf '%s' '{not json' > "$MCP_TMP/.claude/settings.local.json"
+rm "$MCP_TMP/.claude/settings.json"
+CLAUDE_CONFIG_DIR=$MCP_HOME reject_unapproved_mcp_servers "$MCP_TMP" >/dev/null 2>&1
+assert_eq "$(cat "$MCP_TMP/.claude/settings.local.json")" "{not json" "never clobbers an unreadable local settings file"
+assert_eq "$(reject_unapproved_mcp_servers /no/such/dir; echo "rc=$?")" "rc=0" "a checkout without .mcp.json is a no-op"
+rm -rf "$MCP_TMP" "$MCP_HOME"
+
 if [ "$fail" -eq 0 ]; then echo "PASS: new-session.sh helper tests"; else exit 1; fi

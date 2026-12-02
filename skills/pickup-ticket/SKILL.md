@@ -151,12 +151,16 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
    - **If over the hard limit:** invoke the `split-ticket-prs` skill now and
      follow it instead of opening a single PR; come back here for the
      remaining bullets once the whole series is open. The ticket branch
-     itself never gets a PR in a split; only its slice branches do.
+     itself gets no mergeable PR in a split; only its slice branches do, plus a
+     draft UAT umbrella PR that is never merged (see `split-ticket-prs`).
    - **If the change lands in another repo** (a terraform repo, say), branch
      there under the same name as this worktree's branch and open the PR from
      that checkout (`gh pr create` in that directory). The board links a PR to
      this session by the ticket slug in its branch name, so a differently
-     named branch leaves the row without a PR.
+     named branch leaves the row without a PR. When one repo's PR has to
+     merge before the other, put `Merge-after: <owner>/<repo>#<number>` on its
+     own line in the dependent PR's body (the PR that must wait). The board
+     reads it to number the PRs on the ticket's row and to queue them in order.
    - **Defer post-release work.** If the ticket asks for work that can only
      happen after the change ships (for example "after it deploys", "after
      release", archiving a flag in prod), do NOT do that work. Before moving the

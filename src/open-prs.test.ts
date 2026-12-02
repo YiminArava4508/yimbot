@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openPrKeys, setOpenPrKeys } from "./open-prs.ts";
+import { openPrKeys, prDeps, setOpenPrKeys, setPrDeps } from "./open-prs.ts";
 
 test("openPrKeys: starts empty", () => {
   setOpenPrKeys(new Set());
@@ -22,4 +22,11 @@ test("openPrKeys: the cache is a snapshot, not the caller's set", () => {
   const read = openPrKeys();
   read.add("ENG-9");
   assert.deepEqual([...openPrKeys()], ["ENG-1"], "a mutated read must not reach the cache");
+});
+
+test("prDeps: returns a snapshot of the last set map", () => {
+  const live = new Map([["#1", [{ pr: 2, repo: "acme/x" }]]]);
+  setPrDeps(live);
+  live.clear();
+  assert.deepEqual([...prDeps().keys()], ["#1"]);
 });

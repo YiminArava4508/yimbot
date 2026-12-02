@@ -60,7 +60,8 @@ import {
 } from "./linear-api.ts";
 import { readMode } from "./mode.ts";
 import { mergeOpenPRs, parseExtraRepos } from "./multi-repo.ts";
-import { setOpenPrKeys } from "./open-prs.ts";
+import { setOpenPrKeys, setPrDeps } from "./open-prs.ts";
+import { depKey } from "./pr-order.ts";
 import { readRefineEnabled, refineEnvDefault } from "./refine-toggle.ts";
 import { makePrLabelFilter } from "./pr-filter.ts";
 import { QA_MARKER, qaConfigFor } from "./qa.ts";
@@ -327,6 +328,7 @@ export async function startDaemon(): Promise<() => void> {
       // set cached, so the board does not blank its worktree-less rows for a
       // heartbeat over one bad list.
       setOpenPrKeys(new Set(prs.map((pr) => prRowKey({ branch: pr.headRefName, pr: pr.number, repo: pr.repo }).key)));
+      setPrDeps(new Map(prs.flatMap((pr) => (pr.mergeAfter ? [[depKey(pr.number, pr.repo), pr.mergeAfter] as const] : []))));
       return prs;
     };
     prReview = {

@@ -32,6 +32,7 @@ tmux rename-window -t "$WIN_ID" Claude
 
 ID_UPPER=$(printf '%s' "$TICKET" | tr '[:lower:]' '[:upper:]')
 PROMPT="Run ~/get-ticket.sh $ID_UPPER to read Linear issue $ID_UPPER (description and comments). Then invoke the refine-ticket skill and follow it exactly."
+reject_unapproved_mcp_servers "$CODEBASE_PATH" >/dev/null
 CMD=$(build_claude_cmd)
 tmux send-keys -t "$WIN_ID" "$CMD \"$PROMPT\"" C-m
 echo "Created refine session '$SESSION' for $ID_UPPER"

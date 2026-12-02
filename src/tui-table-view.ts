@@ -1,7 +1,7 @@
 import blessed from "neo-blessed";
 import { paneLabel } from "./board-format.ts";
 import type { BoardRow } from "./events.ts";
-import { PR_COLUMN, TABLE_IDS, alignTables, boardTable, columnAt, type ReviewEntry, type TableBoxes, type TableId } from "./table-view.ts";
+import { PR_COLUMN, TABLE_IDS, alignTables, boardTable, COLUMN_PAD, columnAt, titleBudget, type ReviewEntry, type TableBoxes, type TableId } from "./table-view.ts";
 
 export type TableViewInput = {
   attention: BoardRow[];
@@ -55,6 +55,7 @@ export function createTableView(opts: {
       // A bordered listtable defaults to drawing cell borders between every
       // column, which turns the pane into a full grid; keep the flat look.
       noCellBorders: true,
+      pad: COLUMN_PAD,
       style: {
         header: { bold: true },
         cell: { selected: { inverse: true } },
@@ -140,17 +141,22 @@ export function createTableView(opts: {
       counts.tasks = input.tasks.length;
       counts.review = input.review.length;
       counts.merge = input.merge.length;
-      const [attentionData, tasksData, reviewData, mergeData] = alignTables([
-        boardTable(input.attention.map((row) => ({ row })), input.now),
-        boardTable(input.tasks.map((row) => ({ row })), input.now),
-        boardTable(input.review.map((e) => ({ row: e.row })), input.now),
-        boardTable(input.merge.map((row) => ({ row })), input.now),
-      ]);
+      const sets = [
+        input.attention.map((row) => ({ row })),
+        input.tasks.map((row) => ({ row })),
+        input.review.map((e) => ({ row: e.row })),
+        input.merge.map((row) => ({ row })),
+      ];
       const { boxes } = input;
       Object.assign(widgets.attention, boxes.attention);
       Object.assign(widgets.tasks, boxes.tasks);
       Object.assign(widgets.review, boxes.review);
       Object.assign(widgets.merge, boxes.merge);
+      const inner = (Number(widgets.tasks.width) || 80) - 2;
+      const titleMax = titleBudget(inner);
+      const [attentionData, tasksData, reviewData, mergeData] = alignTables(
+        sets.map((entries) => boardTable(entries, input.now, undefined, undefined, titleMax)),
+      );
       const data = { attention: attentionData, tasks: tasksData, review: reviewData, merge: mergeData };
       for (const id of TABLE_IDS) {
         widgets[id].setLabel(paneLabel(TABLE_TITLE[id], counts[id], id === input.focusedId));

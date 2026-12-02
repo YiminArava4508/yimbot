@@ -82,6 +82,13 @@ before you touch any code.
    run the failing suite locally until it is genuinely green. Keep a running record
    of the exact file paths you edit; you stage only those in step 5.
 
+   A migration check failing with "added out of order" or "SKIPPED by
+   linear-skip" is not a code defect: main (or a PR batched ahead of this one)
+   gained a newer migration. Renumber this branch's migrations past main's latest
+   with the project's rebase task (e.g. `cd api/v1 && task atlas-auto-rebase`),
+   check they keep their relative order, rehash `atlas.sum`, and stage only the
+   migrations directory. No test-driven-development step applies.
+
    Never post a PR comment describing the fix: this work is not a response to
    any review comment, so the commit and your session summary are the record.
    The label edits in step 6 stay, since the merge queue needs them.

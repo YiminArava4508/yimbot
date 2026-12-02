@@ -1,3 +1,4 @@
+import { parseMergeAfter, type PrDep } from "./pr-order.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { observeReach } from "./reach.ts";
@@ -6,7 +7,7 @@ const execFileAsync = promisify(execFile);
 
 // `repo` is the owner/name slug when the PR lives in one of EXTRA_REPOS;
 // absent for the codebase repo, which is what every other reader assumes.
-export type OpenPR = { number: number; headRefName: string; isDraft: boolean; title?: string; repo?: string };
+export type OpenPR = { number: number; headRefName: string; isDraft: boolean; title?: string; repo?: string; mergeAfter?: PrDep[] };
 export type RepoSlug = { owner: string; name: string };
 
 // Injectable `gh` invoker: takes CLI args, resolves to stdout. The default shells
@@ -40,21 +41,25 @@ export function ghRunner(cwd: string, repo?: string, exec: ExecGh = execFileAsyn
 }
 
 export function parseOpenPRs(json: string, repo?: string): OpenPR[] {
-  const rows = JSON.parse(json) as OpenPR[];
-  return rows.map((r) => ({
-    number: r.number,
-    headRefName: r.headRefName,
-    isDraft: r.isDraft,
-    ...(r.title ? { title: r.title } : {}),
-    ...(repo ? { repo } : {}),
-  }));
+  const rows = JSON.parse(json) as (OpenPR & { body?: string })[];
+  return rows.map((r) => {
+    const mergeAfter = parseMergeAfter(r.body ?? "", repo);
+    return {
+      number: r.number,
+      headRefName: r.headRefName,
+      isDraft: r.isDraft,
+      ...(r.title ? { title: r.title } : {}),
+      ...(repo ? { repo } : {}),
+      ...(mergeAfter.length > 0 ? { mergeAfter } : {}),
+    };
+  });
 }
 
 // The viewer's open PRs in the runner's repo (drafts included; callers filter).
 // `repo` tags each row when the runner points at an extra repo.
 export async function listMyOpenPRs(run: GhRunner, repo?: string): Promise<OpenPR[]> {
   return parseOpenPRs(
-    await run(["pr", "list", "--author", "@me", "--state", "open", "--json", "number,headRefName,isDraft,title", "--limit", "100"]),
+    await run(["pr", "list", "--author", "@me", "--state", "open", "--json", "number,headRefName,isDraft,title,body", "--limit", "100"]),
     repo,
   );
 }
@@ -429,10 +434,6 @@ export async function humanChangesRequested(
 export function parseLabels(json: string): string[] {
   const data = JSON.parse(json) as { labels?: { name: string }[] };
   return (data.labels ?? []).map((l) => l.name);
-}
-
-export async function prLabels(run: GhRunner, prNumber: number): Promise<string[]> {
-  return parseLabels(await run(["pr", "view", String(prNumber), "--json", "labels"]));
 }
 
 export type PrState = { labels: string[]; isDraft: boolean; approved: boolean; changesRequested: boolean };

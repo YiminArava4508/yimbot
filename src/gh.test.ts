@@ -36,7 +36,6 @@ import {
   parseRunHeadShas,
   prDiff,
   prIsDraft,
-  prLabels,
   parsePrState,
   prMergeCommit,
   prState,
@@ -75,7 +74,16 @@ test("parseOpenPRs keeps only number/headRefName/isDraft/title", () => {
 test("listMyOpenPRs asks gh for the PR title", async () => {
   const { run, calls } = capturingRunner([JSON.stringify([])]);
   await listMyOpenPRs(run);
-  assert.equal(calls[0][calls[0].indexOf("--json") + 1], "number,headRefName,isDraft,title");
+  assert.equal(calls[0][calls[0].indexOf("--json") + 1], "number,headRefName,isDraft,title,body");
+});
+
+test("parseOpenPRs reads Merge-after lines from the body, against the PR's own repo for a bare #N", () => {
+  const body = "x\nMerge-after: acme/hyperion-ai#364\nMerge-after: #9";
+  const [pr] = parseOpenPRs(JSON.stringify([{ number: 8227, headRefName: "eng-1-a", isDraft: false, body }]), "acme/gemini");
+  assert.deepEqual(pr.mergeAfter, [
+    { pr: 364, repo: "acme/hyperion-ai" },
+    { pr: 9, repo: "acme/gemini" },
+  ]);
 });
 
 test("listMyOpenPRs requests author=@me open PRs and parses them", async () => {
@@ -507,12 +515,6 @@ test("parseLabels extracts label names", () => {
 
 test("parseLabels returns [] for a PR with no labels", () => {
   assert.deepEqual(parseLabels(JSON.stringify({ labels: [] })), []);
-});
-
-test("prLabels requests the labels field and parses names", async () => {
-  const { run, calls } = capturingRunner([JSON.stringify({ labels: [{ name: "ready-to-merge" }] })]);
-  assert.deepEqual(await prLabels(run, 4706), ["ready-to-merge"]);
-  assert.deepEqual(calls[0], ["pr", "view", "4706", "--json", "labels"]);
 });
 
 test("addLabel runs pr edit --add-label for the PR", async () => {

@@ -73,11 +73,26 @@ function capturingRunner(byCall: string[]): { run: GhRunner; calls: string[][] }
   return { run, calls };
 }
 
-test("parseOpenPRs keeps only number/headRefName/isDraft", () => {
+test("parseOpenPRs keeps only number/headRefName/isDraft/title", () => {
   const prs = parseOpenPRs(
-    JSON.stringify([{ number: 4706, headRefName: "eng-948-x", isDraft: false, title: "ignored" }]),
+    JSON.stringify([{ number: 4706, headRefName: "eng-948-x", isDraft: false, title: "Fix x", body: "ignored" }]),
   );
-  assert.deepEqual(prs, [{ number: 4706, headRefName: "eng-948-x", isDraft: false }]);
+  assert.deepEqual(prs, [{ number: 4706, headRefName: "eng-948-x", isDraft: false, title: "Fix x" }]);
+});
+
+test("listMyOpenPRs asks gh for the PR title", async () => {
+  const { run, calls } = capturingRunner([JSON.stringify([])]);
+  await listMyOpenPRs(run);
+  assert.equal(calls[0][calls[0].indexOf("--json") + 1], "number,headRefName,isDraft,title,body");
+});
+
+test("parseOpenPRs reads Merge-after lines from the body, against the PR's own repo for a bare #N", () => {
+  const body = "x\nMerge-after: acme/hyperion-ai#364\nMerge-after: #9";
+  const [pr] = parseOpenPRs(JSON.stringify([{ number: 8227, headRefName: "eng-1-a", isDraft: false, body }]), "acme/gemini");
+  assert.deepEqual(pr.mergeAfter, [
+    { pr: 364, repo: "acme/hyperion-ai" },
+    { pr: 9, repo: "acme/gemini" },
+  ]);
 });
 
 test("listMyOpenPRs requests author=@me open PRs and parses them", async () => {

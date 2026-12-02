@@ -1,8 +1,9 @@
-import { cellWidth, codebaseRepoName, dimWhenDone, fmtDuration, grey, repoDisplayName, TYPE_CHIP_COLOR } from "./board-format.ts";
+import { cellWidth, codebaseRepoName, dimWhenDone, fitCell, fmtDuration, grey, prCountCell, tintTicket, titleCell } from "./board-format.ts";
+import { baseStatus } from "./ticket-group.ts";
 import { STUCK_STATUS, isFlagged, isParentRow, type BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
 import type { OrderEntry } from "./review-order.ts";
-import { researchWords, rowType } from "./ticket-type.ts";
+import { researchWords } from "./ticket-type.ts";
 
 export type TableId = "attention" | "tasks" | "review" | "merge";
 
@@ -30,7 +31,7 @@ const ATTENTION_FLAGS = new Set(["decision", "findings", "stuck"]);
 
 export function needsAttention(r: BoardRow): boolean {
   if (r.terminal) return false;
-  return ATTENTION_STATUSES.has(r.status) || r.flagReasons.some((f) => ATTENTION_FLAGS.has(f));
+  return ATTENTION_STATUSES.has(baseStatus(r.status)) || r.flagReasons.some((f) => ATTENTION_FLAGS.has(f));
 }
 
 // Placement reads the row's section, never its status, except that a row
@@ -102,7 +103,17 @@ function waitText(r: BoardRow): string {
   return `waiting on ${prs} to land${r.waitingNote ? ` (${r.waitingNote})` : ""}`;
 }
 
-export const BOARD_HEADER = ["DUR", "STATUS", "TYPE", "TICKET", "PR", "REPO", "TITLE", "FLAG", "REASON"];
+export const BOARD_HEADER = ["TICKET", "TITLE", "STATUS", "PR", "DUR", "REASON"];
+
+const TITLE_MAX = 40;
+// Every column but TITLE (sized to the pane) and the last has one width, so a
+// cell changing its text can never move another column.
+export const COLUMN_WIDTH = { TICKET: 11, STATUS: 21, PR: 7, DUR: 7 };
+// Blessed adds this many spaces to every column plus one separator, so a gap is COLUMN_PAD + 1.
+export const COLUMN_PAD = 1;
+const TITLE_MIN = 12;
+const TITLE_CAP = 60;
+const FLAG_MARK = " {red-fg}⚑{/red-fg}";
 
 export const PR_COLUMN = BOARD_HEADER.indexOf("PR");
 
@@ -132,18 +143,26 @@ const STATUS_COLOR: Record<string, string> = {
   "tracker ticket": "yellow",
 };
 
-function typeCell(r: BoardRow, words: string[]): string {
-  const type = rowType(r, words);
-  if (r.terminal) return grey(type ?? "code");
-  if (!type) return "code";
-  const color = TYPE_CHIP_COLOR[type];
-  return `{${color}-fg}${type}{/${color}-fg}`;
+function titleFitted(r: BoardRow, max: number, words: string[]): string {
+  const title = r.title ?? "";
+  const chip = cellWidth(titleCell({ key: r.key, title }, words)) - cellWidth(title);
+  return titleCell({ key: r.key, title: fitCell(title, Math.max(1, max - chip)) }, words);
+}
+
+const padTo = (cell: string, width: number): string => cell + " ".repeat(Math.max(0, width - cellWidth(cell)));
+
+function ticketCell(r: BoardRow): string {
+  const room = COLUMN_WIDTH.TICKET - (isFlagged(r) ? cellWidth(FLAG_MARK) : 0);
+  return `${tintTicket(fitCell(r.label, room), r.key, r.terminal)}${isFlagged(r) ? FLAG_MARK : ""}`;
 }
 
 function statusCell(row: Pick<BoardRow, "status" | "terminal">): string {
-  if (row.terminal) return grey(row.status);
-  const color = STATUS_COLOR[row.status];
-  return color ? `{${color}-fg}${row.status}{/${color}-fg}` : row.status;
+  const base = baseStatus(row.status);
+  const suffix = row.status.slice(base.length);
+  const text = `${fitCell(base, COLUMN_WIDTH.STATUS - suffix.length)}${suffix}`;
+  if (row.terminal) return grey(text);
+  const color = STATUS_COLOR[baseStatus(row.status)];
+  return color ? `{${color}-fg}${text}{/${color}-fg}` : text;
 }
 
 export function boardTable(
@@ -151,22 +170,22 @@ export function boardTable(
   now: number = Date.now(),
   codebaseName: string = codebaseRepoName(),
   words: string[] = researchWords(),
+  titleMax: number = TITLE_MAX,
 ): string[][] {
   const body = entries.map(({ row: r }) => {
     const durMs = r.terminal ? r.ts - r.startTs : now - r.startTs;
     return [
-      dimWhenDone(r.terminal, fmtDuration(durMs)),
-      statusCell(r),
-      typeCell(r, words),
-      r.label,
-      r.pr != null ? `#${r.pr}` : "",
-      dimWhenDone(r.terminal, repoDisplayName(r, codebaseName)),
-      r.title ?? "",
-      isFlagged(r) ? "{red-fg}⚑{/red-fg}" : "",
+      padTo(ticketCell(r), COLUMN_WIDTH.TICKET),
+      padTo(titleFitted(r, titleMax, words), titleMax),
+      padTo(statusCell(r), COLUMN_WIDTH.STATUS),
+      padTo(prCountCell(r), COLUMN_WIDTH.PR),
+      padTo(dimWhenDone(r.terminal, fmtDuration(durMs)), COLUMN_WIDTH.DUR),
       reasonCell(r),
     ];
   });
-  return [BOARD_HEADER, ...body];
+  const widths = [COLUMN_WIDTH.TICKET, titleMax, COLUMN_WIDTH.STATUS, COLUMN_WIDTH.PR, COLUMN_WIDTH.DUR];
+  const header = BOARD_HEADER.map((h, i) => (i < widths.length ? padTo(h, widths[i]) : h));
+  return [header, ...body];
 }
 
 // blessed sizes each table's columns from that table's own rows, so three panes
@@ -174,6 +193,15 @@ export function boardTable(
 // the widest cell in its column across ALL the tables and each pane computes the
 // same maxes, which is what puts the columns on the same offsets. An empty pane
 // still has its header row, so it lines up too.
+// What TITLE may take of a pane: its inner width less the fixed columns and
+// the gaps between all columns. REASON is the last column and may run off the
+// edge, so it takes no share.
+export function titleBudget(innerWidth: number): number {
+  const fixed = Object.values(COLUMN_WIDTH).reduce((sum, w) => sum + w, 0);
+  const gaps = (BOARD_HEADER.length - 1) * (COLUMN_PAD + 1);
+  return Math.min(TITLE_CAP, Math.max(TITLE_MIN, innerWidth - fixed - gaps));
+}
+
 export function alignTables(tables: string[][][]): string[][][] {
   const widths: number[] = [];
   for (const table of tables) {

@@ -1,4 +1,5 @@
-import { cellWidth, dimWhenDone, fitCell, fmtDuration, grey, repoDisplayName, titleCell } from "./board-format.ts";
+import { cellWidth, dimWhenDone, fitCell, fmtDuration, grey, prCell, repoCell, titleCell } from "./board-format.ts";
+import { baseStatus } from "./ticket-group.ts";
 import { HELD_MERGED_STATUS, HELD_SLICE_STATUS, MERGED_STATUS, isFlagged, isParentRow, isReadyClaim, type BoardRow, type Section } from "./events.ts";
 import type { CycleBoard } from "./linear-api.ts";
 
@@ -98,10 +99,12 @@ const SECTION_LABEL: Partial<Record<Section, string>> = { review: "ready to revi
 const OWN_STATUSES = new Set([MERGED_STATUS, HELD_SLICE_STATUS, HELD_MERGED_STATUS]);
 
 function statusText(row: BoardRow): string {
+  const base = baseStatus(row.status);
+  const suffix = row.status.slice(base.length);
   const label = SECTION_LABEL[row.section];
   if (isParentRow(row) || !label) return row.status;
-  if (row.terminal || OWN_STATUSES.has(row.status)) return row.status;
-  if (isReadyClaim(row.status)) return label;
+  if (row.terminal || OWN_STATUSES.has(base)) return row.status;
+  if (isReadyClaim(base)) return `${label}${suffix}`;
   return `${label}, ${row.status}`;
 }
 
@@ -151,7 +154,7 @@ function partTone(part: string): Tone {
 
 export function statusTone(status: string, flagged: boolean): Tone {
   if (flagged) return "alert";
-  return status.split(", ").map(partTone).reduce<Tone>((worst, t) => (TONE_RANK[t] > TONE_RANK[worst] ? t : worst), "idle");
+  return baseStatus(status).split(", ").map(partTone).reduce<Tone>((worst, t) => (TONE_RANK[t] > TONE_RANK[worst] ? t : worst), "idle");
 }
 
 const ACCENT = /^(#[0-9a-fA-F]{6}|[a-z]+)$/;
@@ -170,7 +173,7 @@ export function cardLines(card: Card, width: number, now: number, codebaseName: 
   const extras: string[] = [];
   if (row) {
     const showPr = row.pr != null && !isParentRow(row);
-    extras.push(showPr ? tag("cyan", `#${row.pr}`) : dimWhenDone(row.terminal, fmtDuration((row.terminal ? row.ts : now) - row.startTs)));
+    extras.push(showPr ? tag("cyan", prCell(row, Math.max(6, Math.floor(width / 2)))) : dimWhenDone(row.terminal, fmtDuration((row.terminal ? row.ts : now) - row.startTs)));
     if (isFlagged(row)) extras.push("{red-fg}⚑{/red-fg}");
   }
   const suffix = extras.join(" ");
@@ -180,7 +183,7 @@ export function cardLines(card: Card, width: number, now: number, codebaseName: 
   if (!row) return [...lines, grey(fitCell(card.stateName, width))];
   const status = statusText(row);
   lines.push(tag(TONE_COLOR[statusTone(status, isFlagged(row))], fitCell(status, width)));
-  const repo = repoDisplayName(row, codebaseName);
+  const repo = repoCell(row, codebaseName);
   if (repo) lines.push(dimWhenDone(row.terminal, fitCell(repo, width)));
   return lines;
 }

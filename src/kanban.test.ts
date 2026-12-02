@@ -413,3 +413,11 @@ test("visibleWindow gives colWidth of floor(width / count)", () => {
 test("visibleWindow keeps start in range when columns shrink", () => {
   assert.equal(visibleWindow(3, 2, 9, 72).start, 0);
 });
+
+test("statusTone and cardLines read through the grouped (+n) status suffix", () => {
+  assert.equal(statusTone("working (+1)", false), "ok");
+  assert.equal(statusTone("CI failing (+1)", false), "alert");
+  const lines = cardLines(card({ row: row({ section: "review", status: "ready: r to queue (+1)" }) }), 40, 0, "codebase");
+  assert.ok(lines.some((l) => l.includes("ready to review (+1)")));
+  assert.ok(!lines.some((l) => l.includes("ready: r to queue")));
+});

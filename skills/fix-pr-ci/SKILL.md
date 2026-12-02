@@ -39,6 +39,19 @@ A very common cause is not a code defect at all: the branch is behind
    (conflicts with main, a required "branch up to date" check, or a failure in
    code you did not touch) or a genuine defect in this branch's changes.
 
+   **Migration-ordering failures are their own case.** If a migration check says
+   a branch migration was "added out of order", "SKIPPED by linear-skip", or
+   otherwise sorts before main's latest migration, the branch's code is fine:
+   main gained a newer migration after this branch generated its own. This
+   happens even when the branch is level with main, because a repo bot may have
+   merged main in without renumbering (its pushes can skip the repo's own
+   autorebase workflow). Fix it mechanically: fast-forward to the remote branch
+   (step 3's first two commands), merge `origin/main` if behind, then run the
+   project's rebase task (e.g. `cd api/v1 && task atlas-auto-rebase`, or
+   `atlas migrate rebase` on each out-of-order file), check the renamed files
+   keep their relative order, rehash `atlas.sum`, stage only the migrations
+   directory, commit and push. That is the whole fix; go to step 6.
+
 3. **Stale-branch first.** If the branch is behind `origin/main`
    (`git fetch origin main` then check `git rev-list --count HEAD..origin/main`),
    merge it in directly, after fast-forwarding to the remote branch so the later
@@ -70,7 +83,7 @@ A very common cause is not a code defect at all: the branch is behind
    codegen output is gitignored, so it produces nothing committable and can eat
    the whole session. Resolve any conflicts the way the `fix-pr-conflict` skill
    does: an `atlas.sum`-only conflict is just `atlas migrate hash` + stage, and
-   whenever `atlas.sum` collided, also check migration ordering first: any
+   after every merge of main, conflicted or not, check migration ordering: any
    branch-new migration sorting before main's latest gets renumbered with the
    project's rebase task (e.g. `task atlas-auto-rebase`) or
    `atlas migrate rebase` before rehashing. Commit the merge

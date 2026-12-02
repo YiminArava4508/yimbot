@@ -3,7 +3,8 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import blessed from "neo-blessed";
 import { TABLE_IDS, isTableId } from "./table-view.ts";
-import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
+import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, flagKeys, nextPrIndex, readyTargets, blockedBy, readyFromDetail, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
+import { groupTicketRows } from "./ticket-group.ts";
 import { stepFocus, type Card, type Column } from "./kanban.ts";
 import type { BoardRow } from "./events.ts";
 import { QUEUE_PANE_WIDTH } from "./heavy-queue.ts";
@@ -58,6 +59,11 @@ test("footerHint is a lean legend: help and quit everywhere, the rest lives unde
   assert.match(hint, /\^c quit/);
   assert.doesNotMatch(hint, /\bq quit/);
   assert.doesNotMatch(hint, /j\/k move|f flag|m mode|s settings|returns here|tab pane/);
+});
+
+test("footerHint and helpLines tell the operator about i", () => {
+  assert.match(footerHint(), /i details/);
+  assert.match(helpLines("F12").join("\n"), /show the selected row's PRs/);
 });
 
 test("footerHint shows r/R: r reaches an unlabeled row wherever it sits", () => {
@@ -896,7 +902,7 @@ test("statusContent says nothing about reachability while every service answers"
 
 
 test("footerHint names the view key", () => {
-  assert.equal(footerHint(), "r ready   R review   v view   ? help   ^c quit");
+  assert.equal(footerHint(), "r ready   R review   i details   v view   ? help   ^c quit");
 });
 
 test("helpLines lists v and h/l", () => {
@@ -1171,4 +1177,237 @@ test("bootNotice prefers the rollback notice when a stale UPDATED_FROM is also s
   assert.equal(same?.text, "update rolled back: deadbee crashed on boot");
   const diff = bootNotice({ YIMBOT_ROLLED_BACK: "deadbeef123", YIMBOT_UPDATED_FROM: "1111111" }, "2222222", 0);
   assert.equal(diff?.until, NOTICE_ERROR_TTL_MS);
+});
+
+const EXTRA_REPO = "MatthewsREIS/hyperion-ai";
+const multi = (primaryStatus: string, secondStatus: string, over: Partial<BoardRow> = {}) =>
+  row({
+    key: "ENG-3938",
+    label: "ENG-3938",
+    pr: 8227,
+    status: primaryStatus,
+    prs: [
+      { pr: 8227, status: primaryStatus, terminal: false },
+      { pr: 364, repo: EXTRA_REPO, status: secondStatus, terminal: false },
+    ],
+    ...over,
+  });
+
+test("readyTargets returns only the members in ready: r to queue", () => {
+  const r = multi("CI failing (+1)", "ready: r to queue");
+  assert.deepEqual(readyTargets(r).map((p) => p.pr), [364]);
+  const both = multi("ready: r to queue", "ready: r to queue");
+  assert.deepEqual(readyTargets(both).map((p) => p.pr), [8227, 364]);
+});
+
+test("readyTargets falls back to the row's own PR without prs or ready members", () => {
+  assert.deepEqual(readyTargets(row({ pr: 12, repo: "acme/tf" })).map((p) => [p.pr, p.repo]), [[12, "acme/tf"]]);
+  assert.deepEqual(readyTargets(multi("working", "working")).map((p) => p.pr), [8227]);
+});
+
+test("readyRefusal passes a grouped row while any member can still be queued", () => {
+  assert.equal(readyRefusal(multi("ready: merge manually", "ready: r to queue")), undefined);
+  assert.equal(readyRefusal(multi("ready: merge manually", "ready: merge manually")), MANUAL_MERGE_NOTICE);
+});
+
+test("handleReadyPress queues one PR per press and says how many are left", async () => {
+  const calls: [number, string, string | undefined][] = [];
+  const notices: string[] = [];
+  await handleReadyPress(
+    multi("ready: r to queue", "ready: r to queue"),
+    (pr, key, _label, repo) => {
+      calls.push([pr, key, repo]);
+      return Promise.resolve();
+    },
+    (text) => notices.push(text),
+  );
+  assert.deepEqual(calls, [[8227, "ENG-3938", undefined]]);
+  assert.match(notices[0], /queueing #8227/);
+  assert.match(notices[notices.length - 1], /#8227 ready to merge.*1 more.*r again/);
+});
+
+test("handleReadyPress queues the second PR once the first has left ready: r to queue", async () => {
+  const calls: number[] = [];
+  await handleReadyPress(
+    multi("ready to merge (+1)", "ready: r to queue", {
+      prs: [
+        { pr: 8227, status: "ready to merge", terminal: false },
+        { pr: 364, repo: EXTRA_REPO, status: "ready: r to queue", terminal: false },
+      ],
+    }),
+    (pr) => {
+      calls.push(pr);
+      return Promise.resolve();
+    },
+    () => {},
+  );
+  assert.deepEqual(calls, [364]);
+});
+
+test("nextPrIndex cycles per key and wraps", () => {
+  assert.deepEqual([nextPrIndex("a", 2), nextPrIndex("a", 2), nextPrIndex("a", 2)], [0, 1, 0]);
+  assert.equal(nextPrIndex("b", 2), 0);
+  assert.equal(nextPrIndex("c", 1), 0);
+  assert.equal(nextPrIndex("c", 1), 0);
+});
+
+test("handleOpenPr opens the cycled PR with its repo", async () => {
+  const opened: [number, string | undefined][] = [];
+  const open = (pr: number, repo?: string) => {
+    opened.push([pr, repo]);
+    return Promise.resolve();
+  };
+  const r = multi("working", "working", { key: "ENG-CYCLE" });
+  await handleOpenPr(r, open, () => {});
+  await handleOpenPr(r, open, () => {});
+  assert.deepEqual(opened, [
+    [8227, undefined],
+    [364, EXTRA_REPO],
+  ]);
+});
+
+test("a ticket spanning two repos lands in one pane as one row with both PRs", () => {
+  const plainRow = row({ key: "ENG-3938", pr: 8227, section: "review" });
+  const extraRow = row({ key: `ENG-3938@${EXTRA_REPO}`, pr: 364, repo: EXTRA_REPO, section: "merge", status: "ready to merge" });
+  const s = tableSections(groupTicketRows([plainRow, extraRow]), true);
+  assert.equal(s.review.length + s.merge.length + s.tasks.length + s.attention.length, 1);
+  assert.deepEqual(s.review[0].prs?.map((p) => p.pr), [8227, 364]);
+});
+
+test("o and r still work when the primary row has no PR and only one member does", async () => {
+  const r = row({
+    key: "ENG-9",
+    pr: undefined,
+    status: "working",
+    prs: [{ pr: 364, repo: EXTRA_REPO, status: "working", terminal: false }],
+  });
+  assert.deepEqual(readyTargets(r).map((p) => p.pr), [364]);
+  const opened: number[] = [];
+  await handleOpenPr(r, (pr) => {
+    opened.push(pr);
+    return Promise.resolve();
+  }, () => {});
+  assert.deepEqual(opened, [364]);
+});
+
+test("flagKeys covers every member of a grouped row and just the key otherwise", () => {
+  assert.deepEqual(flagKeys(row({ key: "ENG-1" })), ["ENG-1"]);
+  assert.deepEqual(flagKeys(multi("working", "working")), ["ENG-3938", `ENG-3938@${EXTRA_REPO}`]);
+});
+
+const gated = (predecessorTerminal: boolean, predecessorStatus: string) =>
+  multi("ready: r to queue", "ready: r to queue", {
+    prs: [
+      { pr: 364, repo: EXTRA_REPO, status: predecessorStatus, terminal: predecessorTerminal, order: 1 },
+      { pr: 8227, status: "ready: r to queue", terminal: false, order: 2, after: [{ pr: 364, repo: EXTRA_REPO }] },
+    ],
+  });
+
+test("blockedBy lists the unmerged PRs a target must follow", () => {
+  const r = gated(false, "working");
+  assert.deepEqual(blockedBy(r, r.prs![1]).map((p) => p.pr), [364]);
+  assert.deepEqual(blockedBy(r, r.prs![0]), []);
+  const merged = gated(true, "merged");
+  assert.deepEqual(blockedBy(merged, merged.prs![1]), []);
+});
+
+test("handleReadyPress refuses a PR whose predecessor has not merged and names it", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  await handleReadyPress(
+    gated(false, "working"),
+    (pr) => {
+      calls.push(pr);
+      return Promise.resolve();
+    },
+    (text) => notices.push(text),
+  );
+  assert.deepEqual(calls, []);
+  assert.match(notices[notices.length - 1], /#8227 waits for #364 \(hyperion-ai\) to merge/);
+});
+
+test("handleReadyPress queues the ready predecessor first, then the dependent once it has merged", async () => {
+  const calls: number[] = [];
+  const add = (pr: number) => {
+    calls.push(pr);
+    return Promise.resolve();
+  };
+  await handleReadyPress(gated(false, "ready: r to queue"), add, () => {});
+  await handleReadyPress(gated(true, "merged"), add, () => {});
+  assert.deepEqual(calls, [364, 8227]);
+});
+
+test("readyFromDetail queues exactly the selected PR under its own row key", async () => {
+  const calls: [number, string, string | undefined][] = [];
+  const notices: string[] = [];
+  await readyFromDetail(
+    gated(true, "merged"),
+    8227,
+    undefined,
+    (pr, key, _label, repo) => {
+      calls.push([pr, key, repo]);
+      return Promise.resolve();
+    },
+    (text) => notices.push(text),
+  );
+  assert.deepEqual(calls, [[8227, "ENG-3938", undefined]]);
+  assert.match(notices[notices.length - 1], /#8227 ready to merge/);
+});
+
+test("readyFromDetail refuses a PR whose predecessor has not merged", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  await readyFromDetail(gated(false, "working"), 8227, undefined, (pr) => {
+    calls.push(pr);
+    return Promise.resolve();
+  }, (text) => notices.push(text));
+  assert.deepEqual(calls, []);
+  assert.match(notices[0], /#8227 waits for #364 \(hyperion-ai\) to merge/);
+});
+
+test("readyFromDetail honors the no-merge-queue refusal for that PR", async () => {
+  const notices: string[] = [];
+  const r = multi("working", "ready: merge manually");
+  await readyFromDetail(r, 364, EXTRA_REPO, () => Promise.reject(new Error("must not queue")), (text) => notices.push(text));
+  assert.equal(notices[0], MANUAL_MERGE_NOTICE);
+});
+
+test("r on a grouped row with nothing ready still waits for a declared predecessor", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  const r = multi("working", "working", {
+    pr: 8227,
+    prs: [
+      { pr: 8227, status: "working", terminal: false, order: 2, after: [{ pr: 364, repo: EXTRA_REPO }] },
+      { pr: 364, repo: EXTRA_REPO, status: "working", terminal: false, order: 1 },
+    ],
+  });
+  await handleReadyPress(r, (pr) => {
+    calls.push(pr);
+    return Promise.resolve();
+  }, (text) => notices.push(text));
+  assert.match(notices[notices.length - 1], /#8227 waits for #364/);
+  assert.equal(calls.length, 0);
+});
+
+test("r never targets a merged PR when another PR on the row is still open", () => {
+  const r = multi("merged", "working", {
+    prs: [
+      { pr: 8227, status: "merged", terminal: true },
+      { pr: 364, repo: EXTRA_REPO, status: "working", terminal: false },
+    ],
+  });
+  assert.deepEqual(readyTargets(r).map((p) => p.pr), [364]);
+});
+
+test("readyFromDetail refuses a PR that already merged", async () => {
+  const notices: string[] = [];
+  const r = multi("working", "merged", {
+    prs: [
+      { pr: 8227, status: "working", terminal: false },
+      { pr: 364, repo: EXTRA_REPO, status: "merged", terminal: true },
+    ],
+  });
+  await readyFromDetail(r, 364, EXTRA_REPO, () => Promise.reject(new Error("must not queue")), (text) => notices.push(text));
+  assert.match(notices[0], /#364 already merged/);
 });

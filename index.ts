@@ -10,7 +10,7 @@ import { applyReadyLabel, fetchMasterAccess, ghRunner, prDiff, prHeadSha, prRevi
 import { YIMBOT_REPO } from "./src/master.ts";
 import { readMode, toggleMode } from "./src/mode.ts";
 import { heldMergedKeys } from "./src/held-merged.ts";
-import { openPrKeys } from "./src/open-prs.ts";
+import { openPrKeys, prDeps } from "./src/open-prs.ts";
 import { loadQaState } from "./src/qa-state.ts";
 import { loadTrackerState } from "./src/tracker-state.ts";
 import { writeRefineEnabled } from "./src/refine-toggle.ts";
@@ -253,6 +253,7 @@ if (process.stdout.isTTY) {
       return keys;
     },
     openPrKeys,
+    prDeps,
     manualLiveKeys: () => manuallyLiveKeys(listGitWorktrees(currentCodebasePath()), listTmuxSessions()),
     heldSliceKeys: () => splitSliceKeys(listGitWorktrees(currentCodebasePath())),
     heldMergedKeys,

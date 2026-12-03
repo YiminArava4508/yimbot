@@ -1,4 +1,4 @@
-import type { BlockedInfo, BlockReason, ChecksInfo, HumanChangesRequested, MergeableInfo, OpenPR, PrLifecycle, UnresolvedInfo } from "./gh.ts";
+import { PrLeftClosedError, type BlockedInfo, BlockReason, ChecksInfo, HumanChangesRequested, MergeableInfo, MissingChecks, OpenPR, PrLifecycle, UnresolvedInfo } from "./gh.ts";
 import type { Mode } from "./mode.ts";
 
 // The tmux session name for a PR's fix run. Keyed by PR number (not branch) so
@@ -71,6 +71,12 @@ export type ReviewState = {
   // "<prNumber>:<kind>" -> epoch ms the fix was first seen in flight. Drives the
   // stale reap backstop. The watcher persists it (fix-timers.json) across restarts.
   fixSeenAt: Map<string, number>;
+  // PR -> the head its required checks have been missing on since `at`. In memory only: a
+  // restart just restarts the window.
+  missingChecksSince: Map<number, { headSha: string; at: number }>;
+  // PR -> the head already nudged, and whether the follow-up flag went up. The watcher
+  // persists it so a restart cannot nudge or flag the same head twice.
+  nudgedChecks: Map<number, { sha: string; flagged: boolean }>;
 };
 
 export function freshReviewState(): ReviewState {
@@ -83,6 +89,8 @@ export function freshReviewState(): ReviewState {
     waiting: new Map(),
     requeuedFor: new Map(),
     fixSeenAt: new Map(),
+    missingChecksSince: new Map(),
+    nudgedChecks: new Map(),
   };
 }
 
@@ -160,6 +168,9 @@ export type PrReviewDeps = {
   spawnConflictFix: (sessionName: string, branch: string, prNumber: number) => void;
   // Launch a merge-queue-blocked fix session (session name, branch to check out, PR number).
   spawnBlockedFix: (sessionName: string, branch: string, prNumber: number) => void;
+  missingRequiredChecks?: (prNumber: number) => Promise<MissingChecks>;
+  nudgeChecks?: (prNumber: number) => Promise<void>;
+  missingChecksNudgeMs?: number;
   log: (msg: string) => void;
 };
 
@@ -324,6 +335,49 @@ async function holdForQueue(
   return true;
 }
 
+// Adds the PR to `seen` when its checks were evaluated this tick, so reviewOnce can drop a clock
+// the PR did not reach (draft, fix in flight, conflicting, failing): a window only counts
+// consecutive ticks.
+async function nudgeMissingChecks(pr: OpenPR, state: ReviewState, deps: PrReviewDeps, seen: Set<number>): Promise<void> {
+  const { missingRequiredChecks, nudgeChecks, missingChecksNudgeMs } = deps;
+  if (pr.isDraft || !missingRequiredChecks || !nudgeChecks || missingChecksNudgeMs === undefined) return;
+  let checks: MissingChecks;
+  try {
+    checks = await missingRequiredChecks(pr.number);
+  } catch (err) {
+    deps.log(`missing-check read failed for PR #${pr.number}: ${err}`);
+    return;
+  }
+  // A queued PR's checks run on the merge group, and closing it would drop it from the queue.
+  if (checks.missing.length === 0 || checks.queued) return;
+  seen.add(pr.number);
+  const since = state.missingChecksSince.get(pr.number);
+  if (since?.headSha !== checks.headSha) {
+    state.missingChecksSince.set(pr.number, { headSha: checks.headSha, at: deps.now() });
+    return;
+  }
+  if (deps.now() - since.at < missingChecksNudgeMs) return;
+  const names = checks.missing.join(", ");
+  const nudged = state.nudgedChecks.get(pr.number);
+  if (nudged?.sha === checks.headSha) {
+    if (nudged.flagged) return;
+    state.nudgedChecks.set(pr.number, { sha: nudged.sha, flagged: true });
+    deps.raiseFlag(pr.number, pr.headRefName, "checks-missing", since.at);
+    return;
+  }
+  state.nudgedChecks.set(pr.number, { sha: checks.headSha, flagged: false });
+  state.missingChecksSince.set(pr.number, { headSha: checks.headSha, at: deps.now() });
+  try {
+    await nudgeChecks(pr.number);
+    deps.log(`closed and reopened PR #${pr.number}: required checks never started @ ${checks.headSha} (${names})`);
+  } catch (err) {
+    state.nudgedChecks.set(pr.number, { sha: checks.headSha, flagged: true });
+    const reason = err instanceof PrLeftClosedError ? "pr-closed-reopen" : "checks-missing";
+    deps.raiseFlag(pr.number, pr.headRefName, reason, deps.now());
+    deps.log(`nudge failed for PR #${pr.number} (${names} missing @ ${checks.headSha}): ${err}`);
+  }
+}
+
 export async function reviewOnce(state: ReviewState, deps: PrReviewDeps): Promise<void> {
   let prs: OpenPR[];
   try {
@@ -334,6 +388,9 @@ export async function reviewOnce(state: ReviewState, deps: PrReviewDeps): Promis
   }
 
   const mode = deps.mode();
+  const openNumbers = new Set(prs.map((p) => p.number));
+  for (const n of state.nudgedChecks.keys()) if (!openNumbers.has(n)) state.nudgedChecks.delete(n);
+  const nudgeSeen = new Set<number>();
   for (const pr of prs) {
     const att = mode === "supervised" ? deps.flagState(pr.number, pr.headRefName) : { flagged: false, clearedAt: null };
     // A signal is acknowledged when a human unflagged the row after it fired;
@@ -517,7 +574,10 @@ export async function reviewOnce(state: ReviewState, deps: PrReviewDeps): Promis
       deps.log(`checks info failed for PR #${pr.number}: ${err}`);
       continue;
     }
-    if (checks.state !== "failing") continue; // passing/pending/none — nothing to do
+    if (checks.state !== "failing") {
+      await nudgeMissingChecks(pr, state, deps, nudgeSeen);
+      continue;
+    }
     if (state.lastHandledCiSha.get(pr.number) === checks.headSha) continue; // already handled this red head
     if (pending && pending !== "ci") continue; // another fix kind is starting on the shared worktree; wait
 
@@ -531,4 +591,5 @@ export async function reviewOnce(state: ReviewState, deps: PrReviewDeps): Promis
       deps.log(`ci spawn failed for PR #${pr.number}: ${err}`);
     }
   }
+  for (const n of state.missingChecksSince.keys()) if (!nudgeSeen.has(n)) state.missingChecksSince.delete(n);
 }

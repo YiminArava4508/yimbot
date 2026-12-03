@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BlockedInfo, BlockReason, ChecksInfo, CiState, MergeableInfo, MergeableState, OpenPR, PrLifecycle, UnresolvedInfo } from "./gh.ts";
+import { PrLeftClosedError, type BlockedInfo, BlockReason, ChecksInfo, CiState, MergeableInfo, MergeableState, MissingChecks, OpenPR, PrLifecycle, UnresolvedInfo } from "./gh.ts";
 import {
   blockedSessionName,
   ciSessionName,
@@ -1192,4 +1192,214 @@ test("a re-queue that overlaps a queued PR waits on it, then re-queues once it l
   await reviewOnce(state, h.deps);
   assert.equal(h.requeued.length, 2);
   assert.equal(h.blockedSpawned.length, 0);
+});
+
+const NUDGE_MS = 20 * 60 * 1000;
+
+type MissingRead = Omit<MissingChecks, "queued"> & { queued?: boolean };
+
+function nudgeHarness(readMissing: () => MissingRead, overrides: Partial<PrReviewDeps> = {}) {
+  let clock = 0;
+  const nudged: number[] = [];
+  const h = deps({
+    unresolvedInfo: async () => noComments,
+    checksInfo: async () => ci("pending"),
+    missingRequiredChecks: async () => ({ queued: false, ...readMissing() }),
+    nudgeChecks: async (prNumber) => void nudged.push(prNumber),
+    missingChecksNudgeMs: NUDGE_MS,
+    now: () => clock,
+    ...overrides,
+  });
+  const tickAt = async (state: ReturnType<typeof freshReviewState>, ms: number) => {
+    clock = ms;
+    await reviewOnce(state, h.deps);
+  };
+  return { h, nudged, tickAt };
+}
+
+for (const rollup of ["pending", "passing", "none"] as const) {
+  test(`nudges once when a required check stays missing on one head for the window (rollup ${rollup})`, async () => {
+    const { h, nudged, tickAt } = nudgeHarness(() => ({ missing: ["ci", "pr-size"], headSha: "head1" }), {
+      checksInfo: async () => ci(rollup, "head1"),
+    });
+    const state = freshReviewState();
+    await tickAt(state, 0);
+    await tickAt(state, NUDGE_MS - 1);
+    assert.deepEqual(nudged, []);
+    await tickAt(state, NUDGE_MS);
+    assert.deepEqual(nudged, [4706]);
+    await tickAt(state, 3 * NUDGE_MS);
+    assert.deepEqual(nudged, [4706]);
+    assert.ok(h.logs.some((line) => line.includes("#4706") && line.includes("ci, pr-size")));
+  });
+}
+
+test("the missing-check clock restarts when the checks appear or the head moves", async () => {
+  let current: MissingRead = { missing: ["ci"], headSha: "head1" };
+  const { nudged, tickAt } = nudgeHarness(() => current);
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  current = { missing: [], headSha: "head1" };
+  await tickAt(state, NUDGE_MS / 2);
+  current = { missing: ["ci"], headSha: "head1" };
+  await tickAt(state, NUDGE_MS);
+  assert.deepEqual(nudged, []);
+  current = { missing: ["ci"], headSha: "head2" };
+  await tickAt(state, 2 * NUDGE_MS);
+  assert.deepEqual(nudged, []);
+  await tickAt(state, 3 * NUDGE_MS);
+  assert.deepEqual(nudged, [4706]);
+});
+
+test("a draft PR is never nudged, its CI may legitimately not run", async () => {
+  const { nudged, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }), {
+    listOpenPRs: async () => [pr(4706, { isDraft: true })],
+  });
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, 2 * NUDGE_MS);
+  assert.deepEqual(nudged, []);
+});
+
+test("a failing build goes to the CI fix, not the nudge", async () => {
+  const { h, nudged, tickAt } = nudgeHarness(() => ({ missing: ["pr-size"], headSha: "head1" }), {
+    checksInfo: async () => ci("failing", "head1"),
+  });
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, 2 * NUDGE_MS);
+  assert.equal(h.ciSpawned.length, 1);
+  assert.deepEqual(nudged, []);
+});
+
+test("a failed nudge flags the PR and is not retried on the same head", async () => {
+  let attempts = 0;
+  const { h, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }), {
+    nudgeChecks: async () => {
+      attempts++;
+      throw new Error("reopen failed");
+    },
+  });
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, NUDGE_MS);
+  assert.deepEqual(h.flagRaised.map((flag) => flag.reason), ["checks-missing"]);
+  await tickAt(state, 3 * NUDGE_MS);
+  assert.equal(attempts, 1);
+});
+
+test("checks still missing a full window after the nudge flag the PR for a human", async () => {
+  const { h, nudged, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }));
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, NUDGE_MS);
+  assert.deepEqual(nudged, [4706]);
+  await tickAt(state, 2 * NUDGE_MS - 1);
+  assert.equal(h.flagRaised.length, 0);
+  await tickAt(state, 2 * NUDGE_MS);
+  assert.deepEqual(h.flagRaised.map((flag) => ({ reason: flag.reason, signalTs: flag.signalTs })), [
+    { reason: "checks-missing", signalTs: NUDGE_MS },
+  ]);
+  assert.deepEqual(nudged, [4706]);
+});
+
+test("a PR in the merge queue is never nudged and its clock restarts", async () => {
+  let queued = true;
+  const { nudged, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1", queued }));
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, 2 * NUDGE_MS);
+  assert.deepEqual(nudged, []);
+  assert.equal(state.missingChecksSince.size, 0);
+  queued = false;
+  await tickAt(state, 3 * NUDGE_MS);
+  await tickAt(state, 3 * NUDGE_MS + NUDGE_MS - 1);
+  assert.deepEqual(nudged, []);
+  await tickAt(state, 4 * NUDGE_MS);
+  assert.deepEqual(nudged, [4706]);
+});
+
+test("a nudge that leaves the PR closed raises a flag saying so", async () => {
+  const { h, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }), {
+    nudgeChecks: async () => {
+      throw new PrLeftClosedError(4706, new Error("502"));
+    },
+  });
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, NUDGE_MS);
+  assert.deepEqual(h.flagRaised.map((flag) => flag.reason), ["pr-closed-reopen"]);
+});
+
+test("the checks-missing flag is raised once per head however many ticks follow", async () => {
+  const { h, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }));
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, NUDGE_MS);
+  await tickAt(state, 2 * NUDGE_MS);
+  await tickAt(state, 3 * NUDGE_MS);
+  await tickAt(state, 4 * NUDGE_MS);
+  assert.equal(h.flagRaised.length, 1);
+});
+
+test("a nudge recorded before a restart is not repeated on the same head", async () => {
+  const { h, nudged, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }));
+  const state = freshReviewState();
+  state.nudgedChecks.set(4706, { sha: "head1", flagged: false });
+  await tickAt(state, 0);
+  await tickAt(state, NUDGE_MS);
+  assert.deepEqual(nudged, []);
+  assert.equal(h.flagRaised.length, 1);
+  assert.deepEqual(state.nudgedChecks.get(4706), { sha: "head1", flagged: true });
+});
+
+test("a flag recorded before a restart is not raised again", async () => {
+  const { h, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }));
+  const state = freshReviewState();
+  state.nudgedChecks.set(4706, { sha: "head1", flagged: true });
+  await tickAt(state, 0);
+  await tickAt(state, NUDGE_MS);
+  assert.equal(h.flagRaised.length, 0);
+});
+
+test("entries for PRs that are no longer open are dropped", async () => {
+  const { tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }), {
+    listOpenPRs: async () => [pr(4706)],
+  });
+  const state = freshReviewState();
+  state.missingChecksSince.set(9999, { headSha: "old", at: 0 });
+  state.nudgedChecks.set(9999, { sha: "old", flagged: true });
+  await tickAt(state, 0);
+  assert.equal(state.missingChecksSince.has(9999), false);
+  assert.equal(state.nudgedChecks.has(9999), false);
+  assert.equal(state.missingChecksSince.has(4706), true);
+});
+
+test("the clock restarts after a tick the PR spent failing", async () => {
+  let rollup: "pending" | "failing" = "pending";
+  const { nudged, tickAt } = nudgeHarness(() => ({ missing: ["ci"], headSha: "head1" }), {
+    checksInfo: async () => ci(rollup, "head1"),
+  });
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  rollup = "failing";
+  await tickAt(state, NUDGE_MS / 2);
+  assert.equal(state.missingChecksSince.has(4706), false);
+  rollup = "pending";
+  await tickAt(state, NUDGE_MS);
+  await tickAt(state, NUDGE_MS + NUDGE_MS - 1);
+  assert.deepEqual(nudged, []);
+  await tickAt(state, 2 * NUDGE_MS);
+  assert.deepEqual(nudged, [4706]);
+});
+
+test("a failed missing-check read logs and nudges nothing", async () => {
+  const { h, nudged, tickAt } = nudgeHarness(() => {
+    throw new Error("rules 404");
+  });
+  const state = freshReviewState();
+  await tickAt(state, 0);
+  await tickAt(state, 2 * NUDGE_MS);
+  assert.deepEqual(nudged, []);
+  assert.ok(h.logs.some((line) => line.includes("rules 404")));
 });

@@ -62,6 +62,11 @@ import {
   listYimbotPrs,
   squashMergePr,
   commentOnPr,
+  closeAndReopenPr,
+  missingRequiredChecks,
+  parseRequiredChecks,
+  PrLeftClosedError,
+  requiredChecks,
 } from "./gh.ts";
 
 // Records the args each gh call received so we can assert on them.
@@ -915,6 +920,134 @@ test("squashMergePr and commentOnPr pass exact gh args", async () => {
     ["pr", "merge", "7", "--repo", "o/yimbot", "--squash", "--delete-branch", "--match-head-commit", "abc"],
     ["pr", "comment", "7", "--body", "hello"],
   ]);
+});
+
+function rulesJson(rules: { type: string; contexts?: string[] }[]): string {
+  return JSON.stringify(
+    rules.map((rule) =>
+      rule.contexts
+        ? { type: rule.type, parameters: { required_status_checks: rule.contexts.map((context) => ({ context })) } }
+        : { type: rule.type },
+    ),
+  );
+}
+
+test("parseRequiredChecks collects required_status_checks contexts across rulesets, once each", () => {
+  const json = rulesJson([
+    { type: "pull_request" },
+    { type: "required_status_checks", contexts: ["ci", "pr-size"] },
+    { type: "required_status_checks", contexts: ["ci", "aviator/checks"] },
+  ]);
+  assert.deepEqual(parseRequiredChecks(json), ["ci", "pr-size", "aviator/checks"]);
+});
+
+test("requiredChecks reads the base branch's active rules with the branch URL-encoded, across pages", async () => {
+  const pages = JSON.stringify([
+    JSON.parse(rulesJson([{ type: "required_status_checks", contexts: ["ci"] }])),
+    JSON.parse(rulesJson([{ type: "required_status_checks", contexts: ["pr-size", "ci"] }])),
+  ]);
+  const { run, calls } = capturingRunner([pages]);
+  assert.deepEqual(await requiredChecks(run, "release/1.0"), ["ci", "pr-size"]);
+  assert.deepEqual(calls[0], ["api", "repos/{owner}/{repo}/rules/branches/release%2F1.0", "--paginate", "--slurp"]);
+});
+
+test("parseRequiredChecks still reads a single unpaged array", () => {
+  assert.deepEqual(parseRequiredChecks(rulesJson([{ type: "required_status_checks", contexts: ["ci"] }])), ["ci"]);
+});
+
+function presenceJson(nodes: unknown[]): string {
+  return JSON.stringify({ headRefOid: "head1", baseRefName: "main", statusCheckRollup: nodes });
+}
+
+test("missingRequiredChecks names required checks with no CheckRun or StatusContext on the head", async () => {
+  const { run, calls } = capturingRunner([
+    presenceJson([
+      checkRun("COMPLETED", "SUCCESS", "Find feature envs"),
+      { __typename: "StatusContext", context: "Aviator/Checks", state: "PENDING" },
+    ]),
+  ]);
+  const bases: string[] = [];
+  const result = await missingRequiredChecks(run, 8253, async (base) => {
+    bases.push(base);
+    return ["ci", "pr-size", "aviator/checks"];
+  });
+  assert.deepEqual(result, { missing: ["ci", "pr-size"], headSha: "head1", queued: true });
+  assert.deepEqual(bases, ["main"]);
+  assert.deepEqual(calls[0], ["pr", "view", "8253", "--json", "headRefOid,baseRefName,statusCheckRollup"]);
+});
+
+test("missingRequiredChecks reports nothing once every required check has reported, pending or not", async () => {
+  const { run } = capturingRunner([presenceJson([checkRun("IN_PROGRESS", null, "ci"), checkRun("COMPLETED", "FAILURE", "pr-size")])]);
+  assert.deepEqual((await missingRequiredChecks(run, 1, async () => ["ci", "pr-size"])).missing, []);
+});
+
+test("missingRequiredChecks matches a required check against workflow-prefixed and matrix job names", async () => {
+  const { run } = capturingRunner([
+    presenceJson([
+      { __typename: "CheckRun", name: "build", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS" },
+      checkRun("COMPLETED", "SUCCESS", "CI / lint"),
+      checkRun("COMPLETED", "SUCCESS", "test (18)"),
+    ]),
+  ]);
+  const result = await missingRequiredChecks(run, 1, async () => ["CI / build", "lint", "test", "deploy"]);
+  assert.deepEqual(result.missing, ["deploy"]);
+});
+
+test("missingRequiredChecks reports queued when an Aviator check is still pending on the head", async () => {
+  const queued = capturingRunner([
+    presenceJson([{ __typename: "StatusContext", context: "Aviator/Checks", state: "PENDING" }]),
+  ]);
+  assert.equal((await missingRequiredChecks(queued.run, 1, async () => ["ci"])).queued, true);
+  const settled = capturingRunner([presenceJson([checkRun("COMPLETED", "SUCCESS", "unrelated")])]);
+  assert.equal((await missingRequiredChecks(settled.run, 1, async () => ["ci"])).queued, false);
+});
+
+test("missingRequiredChecks skips required checks the ignore filter drops", async () => {
+  const { run } = capturingRunner([presenceJson([checkRun("COMPLETED", "SUCCESS", "ci")])]);
+  const result = await missingRequiredChecks(run, 1, async () => ["ci", "aviator/checks"], (name) => name === "aviator/checks");
+  assert.deepEqual(result.missing, []);
+});
+
+test("closeAndReopenPr closes the PR, then reopens it", async () => {
+  const { run, calls } = capturingRunner(["", ""]);
+  await closeAndReopenPr(run, 8253);
+  assert.deepEqual(calls, [
+    ["pr", "close", "8253"],
+    ["pr", "reopen", "8253"],
+  ]);
+});
+
+test("closeAndReopenPr retries a failed reopen with a growing wait, and succeeds on the last try", async () => {
+  const calls: string[][] = [];
+  const waits: number[] = [];
+  let reopenFailures = 2;
+  const flaky: GhRunner = async (args) => {
+    calls.push(args);
+    if (args[1] === "reopen" && reopenFailures-- > 0) throw new Error("502");
+    return "";
+  };
+  await closeAndReopenPr(flaky, 7, async (ms) => void waits.push(ms));
+  assert.equal(calls.filter((args) => args[1] === "reopen").length, 3);
+  assert.equal(waits.length, 2);
+  assert.ok(waits[1] > waits[0]);
+});
+
+test("closeAndReopenPr throws PrLeftClosedError naming the PR when every reopen fails", async () => {
+  const alwaysFails: GhRunner = async (args) => {
+    if (args[1] === "reopen") throw new Error("502");
+    return "";
+  };
+  await assert.rejects(
+    closeAndReopenPr(alwaysFails, 7, async () => {}),
+    (err: unknown) => err instanceof PrLeftClosedError && /#7/.test(err.message) && /502/.test(err.message),
+  );
+});
+
+test("closeAndReopenPr lets a failed close through as a plain error, the PR is still open", async () => {
+  const closeFails: GhRunner = async () => {
+    throw new Error("403");
+  };
+  await assert.rejects(closeAndReopenPr(closeFails, 7, async () => {}), (err: unknown) => !(err instanceof PrLeftClosedError));
 });
 
 test("parseLabeledPrNumbers: drops fork PRs", () => {

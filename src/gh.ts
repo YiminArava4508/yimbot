@@ -277,6 +277,97 @@ export async function checksInfo(
   return parseChecksInfo(await run(["pr", "view", String(prNumber), "--json", "headRefOid,statusCheckRollup"]), ignore);
 }
 
+type RuleNode = { type: string; parameters?: { required_status_checks?: { context: string }[] } };
+
+// `gh api --paginate --slurp` returns one array per page; a single array is accepted too.
+export function parseRequiredChecks(json: string): string[] {
+  const parsed = JSON.parse(json) as RuleNode[] | RuleNode[][];
+  const rules = (parsed as (RuleNode | RuleNode[])[]).flat();
+  const contexts = rules
+    .filter((rule) => rule.type === "required_status_checks")
+    .flatMap((rule) => rule.parameters?.required_status_checks ?? [])
+    .map((check) => check.context);
+  return [...new Set(contexts)];
+}
+
+// Rulesets, not classic branch protection: the latter needs admin rights to read.
+export async function requiredChecks(run: GhRunner, baseRef: string): Promise<string[]> {
+  return parseRequiredChecks(
+    await run(["api", `repos/{owner}/{repo}/rules/branches/${encodeURIComponent(baseRef)}`, "--paginate", "--slurp"]),
+  );
+}
+
+export type MissingChecks = { missing: string[]; headSha: string; queued: boolean };
+
+// A reported row can carry the workflow name, the bare job name, or a matrix suffix, while the
+// ruleset context is whichever one the repo configured.
+function reportedNames(node: RollupNode): string[] {
+  const names = [node.name, node.context, node.workflowName && node.name ? `${node.workflowName} / ${node.name}` : undefined];
+  return names.filter((n): n is string => !!n).flatMap((n) => [n, n.split(" / ").pop() as string]).map((n) => n.toLowerCase());
+}
+
+function satisfies(required: string, reported: string[]): boolean {
+  const want = required.toLowerCase();
+  return reported.some((name) => name === want || name.startsWith(`${want} (`));
+}
+
+// Aviator's check stays pending while the PR sits in the merge queue.
+function isQueued(nodes: RollupNode[]): boolean {
+  return nodes.some((node) => {
+    if (!/aviator/i.test(node.context ?? node.name ?? "")) return false;
+    return node.state !== undefined ? node.state === "PENDING" : node.status !== "COMPLETED";
+  });
+}
+
+// parseChecksInfo cannot see these: a required check that never started has no rollup row.
+// A required check behind a path filter never reports on a PR that skips those paths, so it
+// shows up here too; the ignore filter (IGNORE_CHECKS) is how an operator excludes it.
+export async function missingRequiredChecks(
+  run: GhRunner,
+  prNumber: number,
+  requiredFor: (baseRef: string) => Promise<string[]>,
+  ignore?: (name: string) => boolean,
+): Promise<MissingChecks> {
+  const data = JSON.parse(
+    await run(["pr", "view", String(prNumber), "--json", "headRefOid,baseRefName,statusCheckRollup"]),
+  ) as { headRefOid: string; baseRefName: string; statusCheckRollup?: RollupNode[] };
+  const nodes = data.statusCheckRollup ?? [];
+  const reported = nodes.flatMap(reportedNames);
+  const required = await requiredFor(data.baseRefName);
+  const missing = required.filter((name) => !satisfies(name, reported) && !ignore?.(name));
+  return { missing, headSha: data.headRefOid, queued: isQueued(nodes) };
+}
+
+// Thrown when the close went through but no reopen did. The cleanup step only tears a closed
+// PR's worktree down once its ticket has landed, so the PR is recoverable by hand meanwhile.
+export class PrLeftClosedError extends Error {
+  constructor(prNumber: number, cause: unknown) {
+    super(`PR #${prNumber} was closed and could not be reopened, reopen it by hand: ${cause}`);
+    this.name = "PrLeftClosedError";
+  }
+}
+
+const REOPEN_WAITS_MS = [2_000, 5_000];
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function closeAndReopenPr(
+  run: GhRunner,
+  prNumber: number,
+  sleep: (ms: number) => Promise<void> = realSleep,
+): Promise<void> {
+  await run(["pr", "close", String(prNumber)]);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await run(["pr", "reopen", String(prNumber)]);
+      return;
+    } catch (err) {
+      if (attempt >= REOPEN_WAITS_MS.length) throw new PrLeftClosedError(prNumber, err);
+      await sleep(REOPEN_WAITS_MS[attempt]);
+    }
+  }
+}
+
 export type MergeableState = "mergeable" | "conflicting" | "unknown";
 export type MergeableInfo = { state: MergeableState; headSha: string };
 

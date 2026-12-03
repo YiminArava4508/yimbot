@@ -33,7 +33,6 @@ export type YimbotConfig = {
   refineUsers: string;
   refineLabelFilter: string;
   maxRefining: number;
-  splitTickets: boolean;
   autoSelfImprove: boolean;
   autoSelfImproveDeadCodeScan: boolean;
   selfImproveHour: number;
@@ -102,7 +101,6 @@ export function configToEnvRecord(c: YimbotConfig): Record<string, string> {
     REFINE_USERS: c.refineUsers,
     REFINE_LABEL_FILTER: c.refineLabelFilter,
     MAX_REFINING: String(c.maxRefining),
-    SPLIT_TICKETS: String(c.splitTickets),
     AUTO_SELF_IMPROVE: String(c.autoSelfImprove),
     AUTO_SELF_IMPROVE_DEAD_CODE_SCAN: String(c.autoSelfImproveDeadCodeScan),
     SELF_IMPROVE_HOUR: String(c.selfImproveHour),
@@ -140,7 +138,6 @@ const OWNED_ENV_KEYS = new Set([
   "REFINE_USERS",
   "REFINE_LABEL_FILTER",
   "MAX_REFINING",
-  "SPLIT_TICKETS",
   "AUTO_SELF_IMPROVE",
   "AUTO_SELF_IMPROVE_DEAD_CODE_SCAN",
   "SELF_IMPROVE_HOUR",
@@ -204,7 +201,6 @@ export function serializeEnvFile(c: YimbotConfig, passthroughLines: string[] = [
     `REFINE_USERS=${r.REFINE_USERS}`,
     `REFINE_LABEL_FILTER=${r.REFINE_LABEL_FILTER}`,
     `MAX_REFINING=${r.MAX_REFINING}`,
-    `SPLIT_TICKETS=${r.SPLIT_TICKETS}`,
     "",
     "# --- Self-improvement ---",
     `AUTO_SELF_IMPROVE=${r.AUTO_SELF_IMPROVE}`,
@@ -289,7 +285,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv): YimbotConfig {
     refineUsers: or("REFINE_USERS", ""),
     refineLabelFilter: or("REFINE_LABEL_FILTER", ""),
     maxRefining: Number(or("MAX_REFINING", "1")),
-    splitTickets: !isOff(or("SPLIT_TICKETS", "false")),
     autoSelfImprove: !isOff(or("AUTO_SELF_IMPROVE", "false")),
     autoSelfImproveDeadCodeScan: !isOff(or("AUTO_SELF_IMPROVE_DEAD_CODE_SCAN", "true")),
     selfImproveHour: Number(or("SELF_IMPROVE_HOUR", "0")),
@@ -347,11 +342,10 @@ const ROW_SPECS: RowSpec[] = [
   { envKey: "CLAIMS_PER_HEARTBEAT", label: "claims per beat", editor: "number", category: "Claim", help: "Most tickets auto-claim takes in one heartbeat. The wip cap still applies." },
   { envKey: "AUTO_CLAIM", label: "auto-claim", editor: "toggle", category: "Claim", help: "Pick up Todo tickets on each heartbeat without being asked." },
   { envKey: "RISK_LABELS", label: "risk labels", editor: "list", category: "Claim", help: "Comma-separated labels that make a ticket wait for a human." },
-  { envKey: "AUTO_REFINE", label: "auto-refine", editor: "toggle", category: "Refine", help: "Size unestimated tickets and split large ones on their own." },
+  { envKey: "AUTO_REFINE", label: "auto-refine", editor: "toggle", category: "Refine", help: "Size unestimated tickets on their own." },
   { envKey: "REFINE_USERS", label: "refine users", editor: "text", category: "Refine", help: "Comma-separated users whose tickets get refined. Empty uses the API key's user." },
   { envKey: "REFINE_LABEL_FILTER", label: "refine tickets", editor: "labelFilter", category: "Refine", help: "Label filter for refinement. Empty inherits the claim filter." },
   { envKey: "MAX_REFINING", label: "refine cap", editor: "number", category: "Refine", help: "Most tickets refined at once." },
-  { envKey: "SPLIT_TICKETS", label: "split tickets", editor: "toggle", category: "Refine", help: "Off: one PR per ticket, so a preview covers the whole feature. On: refine decomposes big tickets and pickup splits PRs over 500 LOC." },
   { envKey: "AUTO_CONTINUE", label: "auto-continue", editor: "toggle", category: "Advance", help: "Nudge a session forward when it stops before its acceptance criteria pass." },
   { envKey: "MAX_CONTINUATIONS", label: "max continuations", editor: "number", category: "Advance", help: "Nudges per ticket before yimbot gives up and flags it." },
   { envKey: "AC_JUDGE_MODEL", label: "judge model", editor: "text", category: "Advance", help: "Model that judges acceptance criteria. Empty uses the agent's default." },
@@ -389,7 +383,6 @@ function displayValue(envKey: string, value: string): string {
     case "AUTO_CLEANUP":
     case "AUTO_CONTINUE":
     case "AUTO_REFINE":
-    case "SPLIT_TICKETS":
     case "AUTO_SELF_IMPROVE":
     case "AUTO_SELF_IMPROVE_DEAD_CODE_SCAN":
       return isOff(value) ? "off" : "on";

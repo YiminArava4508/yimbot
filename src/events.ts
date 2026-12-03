@@ -244,7 +244,6 @@ export function sectionKind(section: Section): EventKind {
 }
 
 export const MERGED_STATUS = STATUS.merged!.status;
-export const HELD_SLICE_STATUS = "merged, waiting on slices";
 export const HELD_MERGED_STATUS = "merged, waiting on ticket";
 export const AWAITING_SLICES_STATUS = STATUS.awaiting_slices!.status;
 export const TRACKING_STATUS = STATUS.tracking!.status;
@@ -709,7 +708,6 @@ export function reduceRows(
     keepMergedMs?: number;
     maxRows?: number;
     manualLiveKeys?: Set<string>;
-    heldSliceKeys?: Set<string>;
     heldMergedKeys?: Set<string>;
   } = {},
 ): BoardRow[] {
@@ -777,19 +775,13 @@ export function reduceRows(
   // A terminal key whose worktree still has a live session is manual work in
   // progress (cleanup declined the teardown), not history: show it as working
   // instead of "merged"/aging it out. `manualLiveKeys` carries those keys.
-  // A merged split slice whose worktree cleanup is holding for the rest of
-  // its group (`heldSliceKeys`), or a merged worktree cleanup is holding for
-  // the ticket's other PRs or its Linear state (`heldMergedKeys`), is neither
-  // history nor manual work: say what it is waiting on and keep it on the
-  // merge pane until the hold lifts.
+  // A merged worktree cleanup is holding for the ticket's other PRs or its
+  // Linear state (`heldMergedKeys`) is neither history nor manual work: say
+  // what it is waiting on and keep it on the merge pane until the hold lifts.
   const manualLive = opts.manualLiveKeys ?? new Set<string>();
-  const heldSlices = opts.heldSliceKeys ?? new Set<string>();
   const heldMerged = opts.heldMergedKeys ?? new Set<string>();
   const holdRow = (r: BoardRow): BoardRow => {
     if (!r.terminal) return r;
-    if (r.status === MERGED_STATUS && heldSlices.has(r.key)) {
-      return { ...r, status: HELD_SLICE_STATUS, terminal: false };
-    }
     if (r.status === MERGED_STATUS && heldMerged.has(r.key)) {
       return { ...r, status: HELD_MERGED_STATUS, terminal: false };
     }
@@ -828,9 +820,8 @@ export function reduceRows(
 // worktree exists for its key OR its PR is still open, so a session/worktree
 // reaped before merge stops showing as active while genuinely live work does
 // not vanish. The open-PR half matters because a worktree is a local
-// convenience, not the work: a split slice the split flow never ran
-// split-pr.sh for, or a session reaped early, leaves an open PR with nothing on
-// this machine, and the operator still has to be able to review and queue it.
+// convenience, not the work: a session reaped early leaves an open PR with
+// nothing on this machine, and the operator still has to be able to review and queue it.
 //
 // Terminal (merged) rows are kept regardless: their worktree is already gone by
 // design, and reduceRows still ages them out past the linger window.

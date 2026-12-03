@@ -116,8 +116,7 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
    introduces, search the repo for existing functionality that already
    covers it. Refactor every confirmed duplication to reuse the existing
    code; never ship a new invention when the repo already covers it. Re-run
-   the full test suite and loop until it is green again. In a split, run
-   this once on the full implementation, before slicing it into PRs.
+   the full test suite and loop until it is green again.
 
 6a. **Local UAT (before any PR).** Before step 7,
    invoke the `ticket-uat` skill now (local phase). Continue only once it has
@@ -128,8 +127,7 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
    - **Check PR size** against the **PR Size Limits** below
      (`git diff main...HEAD --stat`, ignoring generated files, lockfiles,
      and snapshots).
-   - **Open the PR** (always, unless splitting is on and the branch is over
-     the hard limit): push the branch to origin
+   - **Open the PR** (always): push the branch to origin
      (`git push -u origin HEAD`) and open a PR with `gh pr create`.
      **Check the operating mode first**: read
      `"$(dirname "$EVENTS_LOG")/mode"` (if `EVENTS_LOG` is unset or the
@@ -148,11 +146,6 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      add no "Generated with" or "Co-Authored-By" trailers.
    - **Preview (gemini PRs).** Right after `gh pr create`,
      invoke the `ticket-uat` skill now (preview phase).
-   - **Only when splitting is on and over the hard limit:** invoke the `split-ticket-prs` skill now and
-     follow it instead of opening a single PR; come back here for the
-     remaining bullets once the whole series is open. The ticket branch
-     itself gets no mergeable PR in a split; only its slice branches do, plus a
-     draft UAT umbrella PR that is never merged (see `split-ticket-prs`).
    - **If the change lands in another repo** (a terraform repo, say), branch
      there under the same name as this worktree's branch and open the PR from
      that checkout (`gh pr create` in that directory). The board links a PR to
@@ -178,15 +171,11 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      parent has to reach Done for the follow-up to unblock.
    - **Move the ticket to the Review column** in the kanban board (not Done,
      since Review signals the PR is ready for someone to review) once the
-     PR, or in a split the whole series, is open. Move it once, and
-     in a split, every slice subticket too, once each. Skip this when UAT failed
+     PR is open. Move it once. Skip this when UAT failed
      (local or preview phase): the draft PR waits for a human.
    - **Spin up the local server on this session's tmux pane** so the change
-     can be inspected running. In a split, run it from the ticket branch,
-     since that branch is the one that keeps every change for whole-app
-     local testing. When step 6a already started it, this no-ops.
-   Then STOP. Print a summary of what changed, the PR URL (or URLs, for a
-   split), the preview URL when one was requested, and the test result.
+     can be inspected running. When step 6a already started it, this no-ops.
+   Then STOP. Print a summary of what changed, the PR URL, the preview URL when one was requested, and the test result.
 
 ## Hard-Stop Rubric
 
@@ -228,9 +217,3 @@ can validate it end to end. Never split it into slice PRs or subtickets.
   lockfiles, and snapshots): add a short `## Why one PR` section to the PR body
   saying the change has to be reviewed and previewed as a whole, and list the
   files a reviewer should read first.
-- **Exception: `echo "$SPLIT_TICKETS"` is `true`, `on`, `1`, or `yes`.**
-  Splitting is turned back on. Hard limit: 500 LOC. A branch over it must be
-  split into smaller PRs through the `split-ticket-prs` skill. Implementation
-  still happens as a whole on the ticket branch; get it fully green (including
-  the reuse audit above) and only then slice it into PRs. Unset or any other
-  value means one PR.

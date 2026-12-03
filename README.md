@@ -140,8 +140,7 @@ flowchart TD
 - **Size up new work:** every heartbeat, for each of your unestimated tickets in
   the team's backlog and to-do (up to the concurrency cap), it opens a
   `refine-<ticket>` tmux session that reads the ticket and enough of the code to
-  judge its size, then either points it in place or breaks it into pointed,
-  dependency-ordered subtickets under it and points the parent 0. The session
+  judge its size, then points it in place. It never splits a ticket. The session
   never writes code, never opens a branch or PR, and never moves a ticket
   between columns; it runs in the main checkout at `CODEBASE_PATH` with no
   worktree. The ticket's row reads **refining** while it works and **refined**
@@ -149,10 +148,8 @@ flowchart TD
   lingers past `YIMBOT_FIX_REAP_STALE_MINUTES` (default 90) without setting an
   estimate is torn down and the ticket is picked up again on a later heartbeat.
   The board's auto-refine toggle persists to a `refine` file next to the events
-  log and overrides `AUTO_REFINE`. Decomposition is off by default
-  (`SPLIT_TICKETS=false`): refine only estimates and every ticket ships as one
-  PR, so a preview environment covers the whole feature. `SPLIT_TICKETS=true`
-  brings back subtickets and slice PRs. *(optional; settings: `AUTO_REFINE`, on by
+  log and overrides `AUTO_REFINE`. Every ticket ships as one PR, whatever its
+  size, so a preview environment covers the whole feature. *(optional; settings: `AUTO_REFINE`, on by
   default; `REFINE_USERS`, comma-separated Linear names or emails, empty means
   just you; `REFINE_LABEL_FILTER`, same grammar as `LABEL_FILTER` and inherits
   it when blank; `MAX_REFINING`, defaults to 1)*
@@ -280,8 +277,8 @@ flowchart TD
   (an `eng-<n>` branch) has landed, as long as the worktree holds no local-only
   work. Landed means a completed, canceled or duplicate state type, or the merge state
   (`MERGED_STATE_NAME`) or review state (`REVIEW_STATE_NAME`) that a team maps
-  to "started" even though the work is finished. Same rule gates a split
-  group's teardown and the reap of a worktree whose PR closed unmerged. *(optional; setting: `AUTO_CLEANUP`,
+  to "started" even though the work is finished. Same rule gates the reap of
+  a worktree whose PR closed unmerged. *(optional; setting: `AUTO_CLEANUP`,
   on by default)* Needs `gh` installed and authenticated; runs against the
   repo at `CODEBASE_PATH`.
 - **Sync merged tickets:** moves your tickets in the review state to the merge
@@ -485,9 +482,8 @@ works. A ticket's status moves through its lifecycle as work progresses, startin
 **working**, then **addressing review** / **fixing CI** / **resolving
 conflict** as those steps kick in, then **ready to test**, then **ready to
 merge**, then **merged**. Merged rows stay on the board for a while so you can
-see recent completions, then age out. A ticket split into slices keeps a row of
-its own: each slice is a subticket with its own row, and the tracking ticket
-reads **tracker ticket**, or **waiting on slices** while a slice PR is open,
+see recent completions, then age out. A Linear tracker ticket (children carry
+the work, the parent is zeroed) keeps a row that reads **tracker ticket**,
 since it has no work of its own. Press `ctrl+c` to quit the board; it also
 stops the daemon. The one exception is inside the review overlay while the
 claude pane is focused, where `ctrl+c` goes to claude as its interrupt; leave
@@ -501,7 +497,7 @@ nudge gave up on. It is a board-only grouping: those tickets stay In Progress
 in Linear and still count toward `MAX_IN_PROGRESS`. Each pane keeps its color (red, grey,
 yellow, green). The pane that has the keys (Tab cycles) shows inward arrows
 around its title, like `▶ in progress 3 ◀`. In both views, at 80 columns and wider, a rail on the
-left holds the background jobs and the parent tickets box of a split. On a
+left holds the background jobs and the parent tickets box. On a
 narrower screen there is no rail: the table folds the parent tickets into the
 in progress pane, and the kanban does not show them. Press `v` to switch to the kanban view
 and `v` again to come back. The choice is not remembered across launches; the
@@ -721,7 +717,7 @@ with a merge; if a bot pushed to the branch meanwhile, a rebase onto the remote
 flattens that merge and replays main's commits onto the PR as duplicates, and
 the push then fast-forwards past the force-push deny. The hook tells the session
 to `git pull --no-rebase` instead. Rebasing onto anything else stays allowed
-(`git rebase --onto main <slice>` in split work), since landing it would need
+(`git rebase --onto main <branch>`), since landing it would need
 the force push the deny-list already blocks.
 
 **Rejecting mis-estimated tickets.** After planning, pickup sizes the work and
@@ -782,7 +778,7 @@ When an issue enters the deploy state, the daemon shells out to
 by name: ticket sessions (`eng-…` / `sc-…`) hand off to the **pickup-ticket**
 skill (plan, implement, self-review, finish), which delegates spikes to
 **spike-ticket**, "Archive flag" tickets to **archive-flag-ticket**, local and
-preview UAT to **ticket-uat**, and branches over 500 LOC to **split-ticket-prs**;
+preview UAT to **ticket-uat**;
 continuation sessions (`eng-<n>-cont-<k>`) implement only the acceptance criteria
 still open; PR comment fixes (`pr-<n>-fix`,
 launched by the review step with `~/new-session.sh pr-<n>-fix <branch>`) hand off

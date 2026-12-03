@@ -18,9 +18,7 @@ it into the next command.
 - **When it runs:** the change touches user-facing UI in a repo with
   Playwright set up (gemini's `react-ui/tests`). Backend-only changes and
   repos without Playwright skip it; record `UAT: skipped (<reason>)` for the
-  PR body and return to pickup-ticket. In a split, run it once on the full
-  ticket branch before slicing; `split-ticket-prs` carries the result to
-  every slice.
+  PR body and return to pickup-ticket.
 - **Credentials:** `react-ui/.env.local` must define `PLAYWRIGHT_USERNAME`
   and `PLAYWRIGHT_PASSWORD` (check with
   `grep -q '^PLAYWRIGHT_USERNAME=' react-ui/.env.local`). A missing file or
@@ -65,10 +63,8 @@ it into the next command.
 
 ## Preview phase
 
-The preview walk-through runs on one PR that holds the whole feature: the
-ticket's single-PR (the default, with `SPLIT_TICKETS` off), or in a split the
-UAT umbrella PR that `split-ticket-prs` opens from the ticket branch. Slices
-get no walk-through.
+The preview walk-through runs on the ticket's single PR, which holds the whole
+feature.
 
 - **Preview environment (gemini PRs only).** Never add or remove the
   `preview` label yourself: the yimbot daemon owns it. Previews are capped

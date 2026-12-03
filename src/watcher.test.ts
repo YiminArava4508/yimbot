@@ -36,9 +36,6 @@ import {
   qaScriptPath,
   qaSessionArgs,
   reportLinearTrackerRow,
-  reportSplitParentRows,
-  splitParentWorktreeFor,
-  splitSliceKeys,
   markFeatureReady,
   notifyReview,
   parseWorktreePorcelain,
@@ -133,20 +130,6 @@ test("manuallyLiveKeys keeps only worktrees under the dir that have a live sessi
     "/home/u/Work/worktrees",
   );
   assert.deepEqual([...keys], ["ENG-1383"]);
-});
-
-test("splitSliceKeys keeps only worktrees under the dir that carry a parent-session marker", () => {
-  const keys = splitSliceKeys(
-    [
-      { path: "/home/u/Work/worktrees/eng-2275-1-2-exclude-bots", branch: "eng-2275-1-2-exclude-bots" },
-      { path: "/home/u/Work/worktrees/eng-1417-polish", branch: "eng-1417-polish" }, // no marker
-      { path: "/home/u/Work/worktrees/eng-9-outside", branch: "eng-9-outside" },
-      { path: "/home/u/Work/gemini", branch: "main" }, // outside dir
-    ],
-    (path) => (path.includes("eng-2275") || path.includes("main") ? "eng-2249-parent" : null),
-    "/home/u/Work/worktrees",
-  );
-  assert.deepEqual([...keys], ["ENG-2275"]);
 });
 
 test("pollOnce launches new issues and marks them seen", async () => {
@@ -311,31 +294,6 @@ test("deployOnce launches a parent with children but a nonzero estimate as dev w
   await deployOnce(state, deps);
   assert.deepEqual(launched, ["eng-1-fix-bug"]);
   assert.deepEqual(state.trackers, new Set());
-});
-
-test("deployOnce leaves a split parent to the split flow even when it matches the tracker rule", async () => {
-  const state = freshDeployState();
-  const reported: string[] = [];
-  const { deps, launched } = deployDeps({
-    fetchIssues: async () => [trackerIssue("p", "ENG-1925", "Render service")],
-    listWorktrees: () => ["eng-1925-render-service"],
-    isSplitParent: (identifier) => identifier === "ENG-1925",
-    reportTracker: (i) => void reported.push(i.identifier),
-  });
-  await deployOnce(state, deps);
-  assert.deepEqual(launched, []);
-  assert.ok(state.launched.has("p"), "adopted like any ticket with a worktree");
-  assert.deepEqual(state.trackers, new Set());
-  assert.deepEqual(reported, []);
-});
-
-test("splitParentWorktreeFor finds the marked worktree by identifier prefix", () => {
-  const worktrees = ["eng-1925-render-service", "eng-19-other", "eng-1325-export"];
-  const marked = new Set(["/wt/eng-1925-render-service"]);
-  const isMarked = (path: string) => marked.has(path);
-  assert.equal(splitParentWorktreeFor("ENG-1925", worktrees, isMarked, "/wt"), true);
-  assert.equal(splitParentWorktreeFor("ENG-1325", worktrees, isMarked, "/wt"), false);
-  assert.equal(splitParentWorktreeFor("ENG-19", worktrees, isMarked, "/wt"), false, "prefix is bounded by a dash");
 });
 
 test("deployOnce adopts an existing session without launching (restart-safe)", async () => {
@@ -1727,52 +1685,6 @@ test("claimOnce claims normally when no dependency scan is configured", async ()
   });
   await claimOnce(freshClaimState(), deps);
   assert.equal(moved.length, 1);
-});
-
-function splitReporter(current: Record<string, string | undefined>) {
-  const emitted: { kind: string; key: string }[] = [];
-  const report = (rows: { awaiting: string[]; tracking: string[] }) =>
-    reportSplitParentRows(rows, {
-      currentStatus: (key) => current[key],
-      emitStatus: (ev) => void emitted.push({ kind: ev.kind, key: ev.key }),
-    });
-  return { report, emitted };
-}
-
-test("reportSplitParentRows: a parent with an open slice PR reads waiting on slices", () => {
-  const { report, emitted } = splitReporter({ "ENG-1320": "working" });
-  report({ awaiting: ["eng-1320-parent"], tracking: [] });
-  assert.deepEqual(emitted, [{ kind: "awaiting_slices", key: "ENG-1320" }]);
-});
-
-test("reportSplitParentRows: a working split parent with nothing pending reads tracker ticket", () => {
-  const { report, emitted } = splitReporter({ "ENG-1929": "working" });
-  report({ awaiting: [], tracking: ["eng-1929-parent"] });
-  assert.deepEqual(emitted, [{ kind: "tracking", key: "ENG-1929" }]);
-});
-
-test("reportSplitParentRows: a wait that ended drops to tracker ticket, not working", () => {
-  const { report, emitted } = splitReporter({ "ENG-1320": "waiting on slices" });
-  report({ awaiting: [], tracking: ["eng-1320-parent"] });
-  assert.deepEqual(emitted, [{ kind: "tracking", key: "ENG-1320" }]);
-});
-
-test("reportSplitParentRows: a tracker ticket starts waiting once a slice PR opens", () => {
-  const { report, emitted } = splitReporter({ "ENG-1929": "tracker ticket" });
-  report({ awaiting: ["eng-1929-parent"], tracking: [] });
-  assert.deepEqual(emitted, [{ kind: "awaiting_slices", key: "ENG-1929" }]);
-});
-
-test("reportSplitParentRows: never writes over a hold status", () => {
-  const { report, emitted } = splitReporter({ "ENG-1320": "needs decision", "ENG-1929": "review findings" });
-  report({ awaiting: ["eng-1320-parent"], tracking: ["eng-1929-parent"] });
-  assert.deepEqual(emitted, []);
-});
-
-test("reportSplitParentRows: leaves a row with any other status alone", () => {
-  const { report, emitted } = splitReporter({ "ENG-1929": "ready to merge" });
-  report({ awaiting: [], tracking: ["eng-1929-parent"] });
-  assert.deepEqual(emitted, []);
 });
 
 function trackerReporter(current: Record<string, string | undefined>) {

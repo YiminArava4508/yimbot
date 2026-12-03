@@ -417,6 +417,11 @@ export const hostLinks: HostLink[] = [
     label: "local env waiter (~/wait-local-env.sh)",
   },
   {
+    source: join(repoRoot, "scripts/preview-slots.sh"),
+    target: join(homedir(), "preview-slots.sh"),
+    label: "preview slot viewer (~/preview-slots.sh)",
+  },
+  {
     source: join(repoRoot, "scripts/move-ticket.sh"),
     target: join(homedir(), "move-ticket.sh"),
     label: "ticket state mover (~/move-ticket.sh)",

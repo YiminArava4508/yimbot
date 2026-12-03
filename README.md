@@ -149,11 +149,27 @@ flowchart TD
   lingers past `YIMBOT_FIX_REAP_STALE_MINUTES` (default 90) without setting an
   estimate is torn down and the ticket is picked up again on a later heartbeat.
   The board's auto-refine toggle persists to a `refine` file next to the events
-  log and overrides `AUTO_REFINE`. `SPLIT_TICKETS=false` turns decomposition off,
-  so refine only estimates. *(optional; settings: `AUTO_REFINE`, on by
+  log and overrides `AUTO_REFINE`. Decomposition is off by default
+  (`SPLIT_TICKETS=false`): refine only estimates and every ticket ships as one
+  PR, so a preview environment covers the whole feature. `SPLIT_TICKETS=true`
+  brings back subtickets and slice PRs. *(optional; settings: `AUTO_REFINE`, on by
   default; `REFINE_USERS`, comma-separated Linear names or emails, empty means
   just you; `REFINE_LABEL_FILTER`, same grammar as `LABEL_FILTER` and inherits
   it when blank; `MAX_REFINING`, defaults to 1)*
+- **Share preview environments:** in a repo that defines a `preview` label
+  (gemini's per-PR feature environments), every heartbeat labels the bot's next
+  eligible PRs while fewer than `PREVIEW_CAP` open PRs repo-wide carry it, the
+  same count the repo's own gate refuses past. PRs a reviewer is blocking go
+  first, then ready-for-review before drafts, then oldest. A PR is eligible when
+  it changes something a preview deploys (api, models, migrations, shared,
+  workers, react-ui, js-packages, api-langserve, postgres) beyond tests and docs,
+  and its branch has `api/chart/templates/seed-source.yaml` (otherwise it needs
+  main merged). An approved PR gives its slot back; merged and closed PRs stop
+  counting on their own. A label removed by anyone else stays removed.
+  `~/preview-slots.sh` lists the slots, the queue in grant order, and the PRs
+  that cannot use one with the reason; `~/preview-slots.sh <pr>` checks one PR.
+  *(optional; settings: `AUTO_PREVIEW`, on by default; `PREVIEW_LABEL`, defaults
+  to `preview`; `PREVIEW_CAP`, defaults to 3)*
 - **Grab the next task (blue):** while you have fewer than your work-in-progress
   limit of tickets in progress, it pulls your top current-cycle to-do into progress so the
   deploy step picks it up next time. A ticket whose Linear "blocked by" relations

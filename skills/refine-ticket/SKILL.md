@@ -28,13 +28,13 @@ session is done and will be reaped.
    single PR). Then go to step 6.
 
 5. **Oversized: decompose into subtickets.**
-   - **First check `echo "$SPLIT_TICKETS"`.** If it is `false`, `off`, `0`, or
-     `no`, do not create subtickets, relations, or comments, and do not set the
-     parent to 0: the ticket is product's, so leave it as written. Run
+   - **First check `echo "$SPLIT_TICKETS"`.** Unless it is `true`, `on`, `1`,
+     or `yes`, do not create subtickets, relations, or comments, and do not set
+     the parent to 0: the ticket is product's, so leave it as written. Run
      `~/estimate-ticket.sh <TICKET> <points>` sized for the whole ticket (5 for
      anything larger), go to step 6, and skip the rest of this step. The worker
-     ships it as several slice PRs. Unset or any other value means split as
-     below.
+     ships it as one PR, so a preview environment covers the whole feature.
+     Only when it is on, split as below.
    - **Fix the points budget first.** Size the whole ticket as one unit
      (1, 2, 3, 5, 8) to get its total. The slices' points must add up to that
      total, never more: breaking a ticket out redistributes its points, it does

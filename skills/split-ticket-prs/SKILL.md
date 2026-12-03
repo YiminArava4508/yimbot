@@ -96,8 +96,8 @@ modules after.
   `gh pr create --draft --title "[UAT] <ticket summary> (Do not merge)" --body-file <file>`,
   with a body that says it exists only to run a preview of the whole feature,
   lists every slice PR, and carries no ticket auto-link keyword (no
-  `Resolves`). Then `gh pr edit <pr> --add-label preview` and run the
-  `ticket-uat` preview phase on it. The ticket branch has no PR of its own
+  `Resolves`). The daemon grants it a preview slot like any other eligible
+  PR; run the `ticket-uat` preview phase on it. The ticket branch has no PR of its own
   otherwise, so this is the only PR it ever gets.
 - **Release the slot when the walk-through ends,** pass or fail:
   `gh pr edit <pr> --remove-label preview`, then

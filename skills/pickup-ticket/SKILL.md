@@ -39,9 +39,8 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
    that satisfies the ticket's acceptance criteria, and record the decision
    plus the rejected alternative in the plan (a short "Decisions" note),
    including what existing code was reused or why a candidate did not fit. Do
-   not pause to ask. If the work clearly won't fit under the **PR Size
-   Limits** below, plan it as a series of shippable slices up front (see that
-   section).
+   not pause to ask. The whole ticket ships as one PR (see **PR Size
+   Limits** below), so plan it as one change.
 
    - **Sizing notes are estimation context, not a plan.** A "Sizing",
      "Justification", or similar estimation section in the ticket may point you
@@ -129,7 +128,8 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
    - **Check PR size** against the **PR Size Limits** below
      (`git diff main...HEAD --stat`, ignoring generated files, lockfiles,
      and snapshots).
-   - **If under the hard limit:** push the branch to origin
+   - **Open the PR** (always, unless splitting is on and the branch is over
+     the hard limit): push the branch to origin
      (`git push -u origin HEAD`) and open a PR with `gh pr create`.
      **Check the operating mode first**: read
      `"$(dirname "$EVENTS_LOG")/mode"` (if `EVENTS_LOG` is unset or the
@@ -148,7 +148,7 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      add no "Generated with" or "Co-Authored-By" trailers.
    - **Preview (gemini PRs).** Right after `gh pr create`,
      invoke the `ticket-uat` skill now (preview phase).
-   - **If over the hard limit:** invoke the `split-ticket-prs` skill now and
+   - **Only when splitting is on and over the hard limit:** invoke the `split-ticket-prs` skill now and
      follow it instead of opening a single PR; come back here for the
      remaining bullets once the whole series is open. The ticket branch
      itself gets no mergeable PR in a split; only its slice branches do, plus a
@@ -218,27 +218,19 @@ because the change is sensitive, breaking, or you have a question.
 
 ## PR Size Limits
 
-Keep PRs small enough to review. Measure the branch's changed lines against
-`main`: `git diff main...HEAD --stat` (ignore generated files, lockfiles,
-and snapshots).
+**One ticket, one PR.** Ship all of the ticket's work in a single PR, whatever
+its size, so one preview environment covers the whole feature and a reviewer
+can validate it end to end. Never split it into slice PRs or subtickets.
 
-- **Target: well under 500 LOC.** Aim to land every PR comfortably below the limit.
-- **Hard limit: 500 LOC.** A branch whose changes exceed 500 LOC **must**
-  be split into multiple smaller PRs before shipping, no exceptions.
-- **Exception: `echo "$SPLIT_TICKETS"` is `false`, `off`, `0`, or `no`.**
-  Splitting is disabled: never split, whatever the size. Ship the ticket
-  branch as one PR through the single-PR flow, skip the split flow, and
-  create no slices, subtickets, or `.yimbot-split-parent` flag. Unset or any
-  other value means the limit applies as written.
-
-Implementation always happens as a whole, on the single ticket branch.
-Splitting is a **PR-time operation**, not a set of separate implementation
-branches: do all the work on the ticket branch, get it fully green (including
-the reuse audit above), and only then decide how to slice it into PRs.
-
-Over the hard limit, the split flow lives in the `split-ticket-prs` skill.
-
-Prefer to catch large scope at **plan time**: if the plan clearly exceeds
-~500 LOC, anticipate the split from the start. Even so, implement the whole
-thing on the ticket branch first; only slice it into PRs once it is done and
-green.
+- Still keep the diff focused: no drive-by refactors, generated files and
+  lockfiles only where the change needs them.
+- **Over 500 LOC** (`git diff main...HEAD --stat`, ignoring generated files,
+  lockfiles, and snapshots): add a short `## Why one PR` section to the PR body
+  saying the change has to be reviewed and previewed as a whole, and list the
+  files a reviewer should read first.
+- **Exception: `echo "$SPLIT_TICKETS"` is `true`, `on`, `1`, or `yes`.**
+  Splitting is turned back on. Hard limit: 500 LOC. A branch over it must be
+  split into smaller PRs through the `split-ticket-prs` skill. Implementation
+  still happens as a whole on the ticket branch; get it fully green (including
+  the reuse audit above) and only then slice it into PRs. Unset or any other
+  value means one PR.

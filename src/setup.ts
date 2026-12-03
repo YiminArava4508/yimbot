@@ -643,7 +643,7 @@ export async function runSetup(): Promise<YimbotConfig> {
     autoSelfImprove: current.autoSelfImprove,
     autoSelfImproveDeadCodeScan: current.autoSelfImproveDeadCodeScan,
     selfImproveHour: current.selfImproveHour,
-    splitTickets: true,
+    splitTickets: false,
     agent: current.agent,
     yimbotMaster: current.yimbotMaster,
     autoMasterMerge: current.autoMasterMerge,

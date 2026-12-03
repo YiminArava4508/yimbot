@@ -81,6 +81,7 @@ import {
 import { freshQaState, loadQaState, type QaPhase, type QaUnit, saveQaState } from "./qa-state.ts";
 import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape } from "./tracker-state.ts";
 import { qaOnce, type QaDeps } from "./qa.ts";
+import { freshPreviewState, type PreviewDeps, previewOnce } from "./preview.ts";
 import { freshRefineState, refineOnce, type RefineDeps } from "./refine.ts";
 import { freshSelfImproveState, selfImproveOnce, type SelfImproveDeps } from "./self-improve.ts";
 import { SELF_IMPROVE_JOBS, type SelfImproveJob } from "./self-improve-jobs.ts";
@@ -954,6 +955,9 @@ export type WatcherConfig = {
     maxQueued: number;
     maxAwaitingReview?: number;
   } | null;
+  // gh-backed hooks for the preview step; null disables it (AUTO_PREVIEW off, the
+  // repo has no preview label, or gh unavailable). See preview.ts.
+  preview: Omit<PreviewDeps, "log"> | null;
   // gh-backed source for the blocked-by handling (claim deferral + reconcile
   // move-back); null disables both (gh unavailable). Reuses listMyMergedPRs.
   blocked: {
@@ -2162,6 +2166,12 @@ export function startWatcher(config: WatcherConfig): () => void {
     log: readyLog,
   };
 
+  const previewState = freshPreviewState();
+  const previewDeps: PreviewDeps | null = config.preview && {
+    ...config.preview,
+    log: (msg) => console.log(`[preview] ${msg}`),
+  };
+
   const refineLog = (msg: string) => console.log(`[refine] ${msg}`);
   const refineState = freshRefineState();
   const { refine } = config;
@@ -2400,6 +2410,7 @@ export function startWatcher(config: WatcherConfig): () => void {
         saveQaState(qaState);
       }
       if (readyDeps) await readyOnce(readyState, readyDeps);
+      if (previewDeps) await previewOnce(previewState, previewDeps);
       // Refine runs right before claim so an estimate that lands this tick is
       // visible to the claim query on the next one, never mid-selection.
       await refineOnce(refineState, refineDeps);

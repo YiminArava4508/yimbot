@@ -368,7 +368,7 @@ test("validateDraft rejects a non-positive MAX_REFINING", () => {
   assert.equal(validateDraft(draft).MAX_REFINING, "must be a positive integer");
 });
 
-test("split tickets setting defaults on and round-trips through env record", () => {
+test("split tickets setting defaults off and round-trips through env record", () => {
   assert.equal(configFromEnv({ LINEAR_API_KEY: "k" }).splitTickets, false);
   const config = configFromEnv({ LINEAR_API_KEY: "k", SPLIT_TICKETS: "off" });
   assert.equal(config.splitTickets, false);

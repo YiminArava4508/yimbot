@@ -576,6 +576,9 @@ export async function startDaemon(): Promise<() => void> {
   const previewCapRaw = Number(envOr("PREVIEW_CAP", "3"));
   const previewCap = Number.isInteger(previewCapRaw) && previewCapRaw >= 0 ? previewCapRaw : 3;
   let preview: Omit<PreviewDeps, "log"> | null = null;
+  let previewOffReason = "";
+  if (!autoPreview) previewOffReason = "AUTO_PREVIEW is off";
+  else if (!prReview) previewOffReason = "PR review is not configured (needs autonomous mode and a codebase)";
   if (autoPreview && prReview) {
     try {
       if (await repoLabelExists(gh, previewLabel)) {
@@ -593,15 +596,17 @@ export async function startDaemon(): Promise<() => void> {
           label: previewLabel,
           cap: previewCap,
         };
+      } else {
+        previewOffReason = `no "${previewLabel}" label in the repo`;
       }
     } catch (err) {
-      console.log(`[yimbot] preview step: label lookup failed (${err})`);
+      previewOffReason = `label lookup failed (${err})`;
     }
   }
   console.log(
     preview
       ? `[yimbot] preview step ON: up to ${previewCap} "${previewLabel}" PRs repo-wide, released on approval`
-      : `[yimbot] preview step OFF${autoPreview ? ` (no "${previewLabel}" label in the repo, or gh unavailable)` : ""}`,
+      : `[yimbot] preview step OFF (${previewOffReason})`,
   );
   console.log(
     ready

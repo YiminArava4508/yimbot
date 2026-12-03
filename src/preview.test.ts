@@ -181,3 +181,51 @@ test("previewOnce: a failed list does nothing", async () => {
   assert.equal(await previewOnce(freshPreviewState(), h.deps), null);
   assert.deepEqual(h.calls, []);
 });
+
+test("previewEligibility: a file list cut at 100 cannot rule a PR out", () => {
+  const docs = Array.from({ length: 100 }, (_, i) => `docs/page${i}.md`);
+  assert.deepEqual(previewEligibility(docs), { eligible: true });
+  assert.deepEqual(previewEligibility(docs, false), { eligible: false, reason: "branch behind main (merge main first)" });
+});
+
+test("plan: a PR the live read shows unlabeled does not count as in use", () => {
+  const plan = planPreviewSlots([cand(10), cand(5, { eligibility: { eligible: false, reason: "x" } })], [1, 2, 5], 3);
+  assert.equal(plan.inUse, 2);
+  assert.deepEqual(plan.grant, [10]);
+});
+
+test("plan: a PR the live read shows labeled counts even when the snapshot missed it", () => {
+  const plan = planPreviewSlots([cand(10), cand(6, { labeled: true })], [1, 2], 3);
+  assert.equal(plan.inUse, 3);
+  assert.deepEqual(plan.grant, []);
+});
+
+test("previewOnce: a pushed head clears a block so the PR can queue again", async () => {
+  const h = harness({ 8: { labels: ["preview"] } });
+  const state = freshPreviewState();
+  await previewOnce(state, h.deps);
+  h.live.get(8)!.labels = [];
+  await previewOnce(state, h.deps);
+  assert.ok(state.blocked.has(8));
+  h.deps.prFiles = async () => ({ headSha: "newsha", files: ["react-ui/src/a.tsx"] });
+  await previewOnce(state, h.deps);
+  assert.ok(!state.blocked.has(8));
+  assert.deepEqual(h.calls, ["add 8"]);
+});
+
+test("previewOnce: reads the repo label list after the per-PR reads", async () => {
+  const h = harness({ 8: {} });
+  const order: string[] = [];
+  const prState = h.deps.prState;
+  h.deps.prState = async (n) => {
+    order.push("prState");
+    return prState(n);
+  };
+  const listRepoLabeled = h.deps.listRepoLabeled;
+  h.deps.listRepoLabeled = async () => {
+    order.push("listRepoLabeled");
+    return listRepoLabeled();
+  };
+  await previewOnce(freshPreviewState(), h.deps);
+  assert.deepEqual(order, ["prState", "listRepoLabeled"]);
+});

@@ -47,6 +47,10 @@ const NON_RUNTIME = [
 // its database would never start). A branch that predates it needs main merged.
 export const PREVIEW_REQUIRED_PATH = "api/chart/templates/seed-source.yaml";
 
+// gh lists at most 100 files per PR, so a list that long may be cut short and
+// cannot prove the PR changes nothing a preview deploys.
+const MAX_LISTED_FILES = 100;
+
 export type PreviewEligibility = { eligible: true } | { eligible: false; reason: string };
 
 // Whether a PR's change can be seen in a preview environment, from its changed
@@ -56,7 +60,8 @@ export function previewEligibility(files: string[], hasRequiredPath?: boolean): 
   const runtime = files.filter(
     (f) => PREVIEW_DEPLOYED_PREFIXES.some((p) => f.startsWith(p)) && !NON_RUNTIME.some((re) => re.test(f)),
   );
-  if (runtime.length === 0) {
+  const truncated = files.length >= MAX_LISTED_FILES;
+  if (runtime.length === 0 && !truncated) {
     const onlyTests = files.length > 0 && files.every((f) => NON_RUNTIME.some((re) => re.test(f)));
     return { eligible: false, reason: onlyTests ? "tests or docs only" : "nothing a preview deploys" };
   }
@@ -92,7 +97,12 @@ export function planPreviewSlots(
 ): PreviewPlan {
   const release = candidates.filter((c) => c.labeled && c.approved).map((c) => c.number);
   const released = new Set(release);
-  const inUse = new Set(repoLabeled.filter((n) => !released.has(n))).size;
+  const holding = new Set(repoLabeled);
+  for (const c of candidates) {
+    if (c.labeled) holding.add(c.number);
+    else holding.delete(c.number);
+  }
+  const inUse = [...holding].filter((n) => !released.has(n)).length;
   const waiting = candidates
     .filter((c) => !c.labeled && !c.approved && c.eligibility.eligible && !blocked.has(c.number))
     .sort(
@@ -124,17 +134,19 @@ export type PreviewDeps = {
 
 // `seen`: PRs observed carrying the label this run; `released`: PRs this step
 // unlabeled. A seen PR that lost the label without this step removing it joins
-// `blocked` and is never relabeled. In-memory like the ready step's latch.
+// `blocked` and is not relabeled until its head moves. In-memory like the ready
+// step's latch. `blockedSha` is the head a block was recorded at.
 // `eligibility` caches a verdict per head SHA, so files are read once per push.
 export type PreviewState = {
   seen: Set<number>;
   released: Set<number>;
   blocked: Set<number>;
+  blockedSha: Map<number, string>;
   eligibility: Map<string, PreviewEligibility>;
 };
 
 export function freshPreviewState(): PreviewState {
-  return { seen: new Set(), released: new Set(), blocked: new Set(), eligibility: new Map() };
+  return { seen: new Set(), released: new Set(), blocked: new Set(), blockedSha: new Map(), eligibility: new Map() };
 }
 
 async function eligibilityFor(state: PreviewState, deps: PreviewDeps, n: number): Promise<PreviewEligibility> {
@@ -153,11 +165,25 @@ async function eligibilityFor(state: PreviewState, deps: PreviewDeps, n: number)
   return verdict;
 }
 
+// A new push is new work, so it lifts a block recorded against an older head.
+async function liftBlockOnNewHead(state: PreviewState, deps: PreviewDeps, n: number): Promise<void> {
+  const { headSha } = await deps.prFiles(n);
+  const at = state.blockedSha.get(n);
+  if (at === undefined) {
+    state.blockedSha.set(n, headSha);
+    return;
+  }
+  if (at === headSha) return;
+  state.blocked.delete(n);
+  state.blockedSha.delete(n);
+  state.seen.delete(n);
+  deps.log(`PR #${n} has a new head, it can queue for a preview slot again`);
+}
+
 export async function previewOnce(state: PreviewState, deps: PreviewDeps): Promise<PreviewPlan | null> {
   let prs: { number: number; isDraft: boolean }[];
-  let repoLabeled: number[];
   try {
-    [prs, repoLabeled] = await Promise.all([deps.listOpenPRs(), deps.listRepoLabeled()]);
+    prs = await deps.listOpenPRs();
   } catch (err) {
     deps.log(`listing PRs failed: ${err}`);
     return null;
@@ -169,6 +195,7 @@ export async function previewOnce(state: PreviewState, deps: PreviewDeps): Promi
       const labeled = live.labels.includes(deps.label);
       if (labeled) state.seen.add(pr.number);
       else if (state.seen.has(pr.number) && !state.released.has(pr.number)) state.blocked.add(pr.number);
+      if (state.blocked.has(pr.number)) await liftBlockOnNewHead(state, deps, pr.number);
       // Files only matter for a PR that could still get a slot.
       let eligibility: PreviewEligibility = { eligible: false, reason: "not waiting" };
       if (!labeled && !live.approved && !state.blocked.has(pr.number)) {
@@ -178,6 +205,14 @@ export async function previewOnce(state: PreviewState, deps: PreviewDeps): Promi
     } catch (err) {
       deps.log(`reading PR #${pr.number} failed, skipping it this tick: ${err}`);
     }
+  }
+  // Read after the per-PR reads so the count is as fresh as the labels they saw.
+  let repoLabeled: number[];
+  try {
+    repoLabeled = await deps.listRepoLabeled();
+  } catch (err) {
+    deps.log(`listing labeled PRs failed: ${err}`);
+    return null;
   }
   const plan = planPreviewSlots(candidates, repoLabeled, deps.cap, state.blocked);
   for (const n of plan.release) {

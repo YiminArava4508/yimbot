@@ -10,8 +10,8 @@ if (!codebase) {
   process.exit(1);
 }
 const label = process.env.PREVIEW_LABEL?.trim() || "preview";
-const capRaw = Number(process.env.PREVIEW_CAP ?? "3");
-const cap = Number.isInteger(capRaw) && capRaw >= 0 ? capRaw : 3;
+const capRaw = Number(process.env.PREVIEW_CAP ?? "10");
+const cap = Number.isInteger(capRaw) && capRaw >= 0 ? capRaw : 10;
 const gh = ghRunner(codebase);
 const s = await repoSlug(gh);
 const slug = `${s.owner}/${s.name}`;

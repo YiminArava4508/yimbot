@@ -1,4 +1,4 @@
-// subticket.ts - CLI for the split flow: create a Linear sub-issue under a
+// subticket.ts - CLI to create a Linear sub-issue under a
 // parent ticket, zero the parent's estimate (unless --no-zero-parent), and
 // print the subticket identifier and slice branch name (one per line).
 import { parseAfterReleaseLabel } from "../src/labels.ts";

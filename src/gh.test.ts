@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { NO_MASTER_ACCESS } from "./master.ts";
 import { test } from "node:test";
 import {
+  parseLabeledPrNumbers,
+  pathExistsAt,
   parseBlockReason,
   parsePrFiles,
   parsePrLifecycle,
@@ -913,4 +915,20 @@ test("squashMergePr and commentOnPr pass exact gh args", async () => {
     ["pr", "merge", "7", "--repo", "o/yimbot", "--squash", "--delete-branch", "--match-head-commit", "abc"],
     ["pr", "comment", "7", "--body", "hello"],
   ]);
+});
+
+test("parseLabeledPrNumbers: drops fork PRs", () => {
+  assert.deepEqual(
+    parseLabeledPrNumbers(JSON.stringify([{ number: 1, isCrossRepository: false }, { number: 2, isCrossRepository: true }, { number: 3 }])),
+    [1, 3],
+  );
+});
+
+test("pathExistsAt: 404 is false, other errors are unknown", async () => {
+  assert.equal(await pathExistsAt(async () => "", "o/r", "sha", "a/b.yaml"), true);
+  const fail = (msg: string) => async () => {
+    throw new Error(msg);
+  };
+  assert.equal(await pathExistsAt(fail("gh: Not Found (HTTP 404)"), "o/r", "sha", "a"), false);
+  assert.equal(await pathExistsAt(fail("HTTP 502"), "o/r", "sha", "a"), undefined);
 });

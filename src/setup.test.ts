@@ -56,7 +56,6 @@ const sample: YimbotConfig = {
   refineUsers: "",
   refineLabelFilter: "",
   maxRefining: 1,
-  splitTickets: true,
   autoSelfImprove: false,
   autoSelfImproveDeadCodeScan: true,
   selfImproveHour: 0,
@@ -386,12 +385,6 @@ test("appendNavigatorSnippet creates the file, keeps existing content, and is id
   assert.equal(readFileSync(existing, "utf8"), once);
 });
 
-test("hostLinks installs the split-pr launcher at ~/split-pr.sh", () => {
-  const link = hostLinks.find((l) => l.target.endsWith("/split-pr.sh"));
-  assert.ok(link, "split-pr.sh host link is present");
-  assert.ok(link!.source.endsWith("scripts/split-pr.sh"), "sourced from scripts/split-pr.sh");
-});
-
 test("hostLinks installs the self-improve launcher at ~/self-improve-session.sh", () => {
   const link = hostLinks.find((l) => l.target.endsWith("/self-improve-session.sh"));
   assert.ok(link, "self-improve-session.sh host link is present");
@@ -404,7 +397,7 @@ test("hostLinks installs the fix-pr-ci skill", () => {
   assert.ok(link!.source.endsWith("skills/fix-pr-ci"), "sourced from skills/fix-pr-ci");
 });
 
-const SUB_SKILLS = ["spike-ticket", "archive-flag-ticket", "split-ticket-prs", "ticket-uat", "self-improve-contract", "dead-code-scan"];
+const SUB_SKILLS = ["spike-ticket", "archive-flag-ticket", "ticket-uat", "self-improve-contract", "dead-code-scan"];
 test("hostLinks installs the pickup-ticket sub-skills", () => {
   for (const name of SUB_SKILLS) {
     const link = hostLinks.find((l) => l.target.endsWith(`/.claude/skills/${name}`));

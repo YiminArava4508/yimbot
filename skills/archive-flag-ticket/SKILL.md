@@ -6,7 +6,7 @@ description: Use when pickup-ticket routes an after-release "Archive `<flag>` fl
 # Flag Archive Tickets
 
 An after-release "Archive `<flag>` flag in prod" ticket may archive the flag
-itself, but only through this checklist. There is no PR, review, split, or
+itself, but only through this checklist. There is no PR, review, or
 local-server step. Read the exact flag key and PostHog flag ID from the ticket
 description (`~/get-ticket.sh <TICKET>`) when it has `Flag key:` and `PostHog
 flag ID:` lines; the ID must resolve to that key in prod project 117986. Older

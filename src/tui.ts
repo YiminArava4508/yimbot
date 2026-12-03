@@ -778,9 +778,6 @@ export function runTui(opts: {
   // Keys of worktrees whose tmux session is still live: their merged rows
   // render as "working (manual)" instead of aging off the board.
   manualLiveKeys: () => Set<string>;
-  // Merged split slices whose worktree cleanup holds for the group; their rows
-  // read "merged, waiting on slices" and stay on the board.
-  heldSliceKeys: () => Set<string>;
   // Merged worktrees the cleanup step is holding for the ticket's other PRs or
   // its Linear state; their rows read "merged, waiting on ticket".
   heldMergedKeys: () => Set<string>;
@@ -960,7 +957,6 @@ export function runTui(opts: {
       filterToLiveRows(
         reduceRows(readEvents(), Date.now(), {
           manualLiveKeys: opts.manualLiveKeys(),
-          heldSliceKeys: opts.heldSliceKeys(),
           heldMergedKeys: opts.heldMergedKeys(),
         }),
         opts.liveKeys(),

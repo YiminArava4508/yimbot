@@ -475,6 +475,30 @@ export async function countOpenSelfImprovePrs(run: GhRunner): Promise<number> {
   return prs.filter((p) => p.headRefName.startsWith(SELF_IMPROVE_BRANCH_PREFIX)).length;
 }
 
+// Numbers of the open, same-repo PRs carrying `label`, any author. Fork PRs are
+// left out, matching the preview gate's count.
+export function parseLabeledPrNumbers(json: string): number[] {
+  const rows = JSON.parse(json) as { number: number; isCrossRepository?: boolean }[];
+  return rows.filter((r) => !r.isCrossRepository).map((r) => r.number);
+}
+
+export async function listLabeledPrNumbers(run: GhRunner, label: string): Promise<number[]> {
+  return parseLabeledPrNumbers(
+    await run(["pr", "list", "--state", "open", "--label", label, "--limit", "200", "--json", "number,isCrossRepository"]),
+  );
+}
+
+// Whether `path` exists in the repo at `ref`: false on a 404, undefined when the
+// read failed any other way (the caller retries rather than guessing).
+export async function pathExistsAt(run: GhRunner, slug: string, ref: string, path: string): Promise<boolean | undefined> {
+  try {
+    await run(["api", `repos/${slug}/contents/${path}?ref=${ref}`, "--silent"]);
+    return true;
+  } catch (err) {
+    return String(err).includes("HTTP 404") ? false : undefined;
+  }
+}
+
 // Add / remove a single label on a PR. The gh stdout is discarded; a non-zero
 // exit rejects (e.g. --add-label with a label that doesn't exist in the repo),
 // which the caller catches and logs.

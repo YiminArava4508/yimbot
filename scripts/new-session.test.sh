@@ -8,7 +8,7 @@ fail=0
 assert_eq() { if [ "$1" != "$2" ]; then echo "FAIL: $3 - got [$1] want [$2]"; fail=1; fi; }
 assert_defined() { if ! declare -F "$1" >/dev/null; then echo "FAIL: $1 not defined after sourcing"; fail=1; fi; }
 
-# The helpers split-pr.sh reuses must survive sourcing.
+# The helpers other scripts reuse must survive sourcing.
 assert_defined seed_prompt_for
 assert_defined create_worktree
 assert_defined launch_claude_in
@@ -27,8 +27,6 @@ assert_eq "$(build_claude_cmd | grep -c -- '--dangerously-skip-permissions')" "0
 assert_eq "$(build_claude_cmd | grep -c 'MREIS_WORKTREE_LOCK_DISABLE=1')" "1" "disables the worktree lock"
 assert_eq "$(PLAN_MODEL=opus build_claude_cmd | grep -c -- '--model opus')" "1" "honors PLAN_MODEL"
 assert_eq "$(IMPL_MODEL=sonnet build_claude_cmd | grep -c 'IMPL_MODEL=sonnet')" "1" "passes IMPL_MODEL through"
-assert_eq "$(SPLIT_TICKETS=false build_claude_cmd | grep -c 'SPLIT_TICKETS=false')" "1" "passes SPLIT_TICKETS through"
-assert_eq "$(build_claude_cmd | grep -c 'SPLIT_TICKETS')" "0" "omits SPLIT_TICKETS when unset"
 assert_eq "$(EVENTS_LOG=/tmp/x/events.jsonl build_claude_cmd | grep -c 'EVENTS_LOG=/tmp/x/events.jsonl')" "1" "passes EVENTS_LOG through"
 assert_eq "$(EVENTS_LOG="/tmp/a b/events.jsonl" build_claude_cmd | grep -c 'EVENTS_LOG=/tmp/a\\ b/events.jsonl')" "1" "quotes EVENTS_LOG with spaces"
 assert_eq "$(unset EVENTS_LOG; build_claude_cmd | grep -c 'EVENTS_LOG')" "0" "omits EVENTS_LOG when unset"

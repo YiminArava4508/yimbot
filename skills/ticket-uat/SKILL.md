@@ -18,9 +18,7 @@ it into the next command.
 - **When it runs:** the change touches user-facing UI in a repo with
   Playwright set up (gemini's `react-ui/tests`). Backend-only changes and
   repos without Playwright skip it; record `UAT: skipped (<reason>)` for the
-  PR body and return to pickup-ticket. In a split, run it once on the full
-  ticket branch before slicing; `split-ticket-prs` carries the result to
-  every slice.
+  PR body and return to pickup-ticket.
 - **Credentials:** `react-ui/.env.local` must define `PLAYWRIGHT_USERNAME`
   and `PLAYWRIGHT_PASSWORD` (check with
   `grep -q '^PLAYWRIGHT_USERNAME=' react-ui/.env.local`). A missing file or
@@ -65,25 +63,27 @@ it into the next command.
 
 ## Preview phase
 
-The preview walk-through runs on one PR that holds the whole feature: the
-ticket's single-PR, or in a split the UAT umbrella PR that `split-ticket-prs`
-opens from the ticket branch. Slices get no label and no walk-through. With
-`SPLIT_TICKETS` off there is always a single PR, so it runs on that.
+The preview walk-through runs on the ticket's single PR, which holds the whole
+feature.
 
-- **Preview environment (gemini PRs only).** Right after `gh pr create`
-  on a gemini branch, run `gh pr edit <pr> --add-label preview`. A bot then
-  builds a seeded environment at `https://pr-<n>-portal.devmk8s.com` and
-  comments the live URL on the PR (see gemini
-  `docs/runbooks/feature-environments.md`, "Preview a PR"). Skip it for a
-  docs-only or test-only PR, and for a PR from a fork or another repo. The
-  label is best-effort: if it is refused (capacity, branch behind `main`),
-  the bot removes it and says why in its comment; note that in the summary
-  and carry on, never retry in a loop and never block the ticket on it.
-  Previews are torn down after 7 days without a push.
-- **Preview walk-through (gemini UI changes, after the `preview`
-  label).** Once the PR is open and labeled `preview`, wait for the
-  `preview-live` label (`gh pr view <pr> --json labels`, check every 60s,
-  give up after 25 minutes). The URL is
+- **Preview environment (gemini PRs only).** Never add or remove the
+  `preview` label yourself: the yimbot daemon owns it. Previews are capped
+  repo-wide (3 open PRs at once), and each heartbeat the daemon labels the
+  next eligible PRs while a slot is free and takes the label off once a PR is
+  approved. Right after `gh pr create`, run `~/preview-slots.sh <pr>`:
+  - exit 3 (no preview: tests or docs only, nothing a preview deploys):
+    record `Preview: not applicable (<reason>)` and skip the walk-through.
+    For "branch behind main", merge `main`, push, and check again.
+  - exit 0: the PR is eligible. Run `~/preview-slots.sh` (no argument) to
+    see whether it gets a slot next heartbeat or waits in line behind others.
+  The labeled PR gets a seeded environment at
+  `https://pr-<n>-portal.devmk8s.com` and a status comment with the live URL
+  (see gemini `docs/runbooks/feature-environments.md`, "Preview a PR").
+  Never block the ticket on a slot.
+- **Preview walk-through (gemini UI changes, once the daemon grants a
+  slot).** Wait for the `preview` label and then the `preview-live` label
+  (`gh pr view <pr> --json labels`, check every 60s, give up after 25
+  minutes). The URL is
   `https://pr-<n>-portal.devmk8s.com`. Live means the images built, so the
   first page load may fail for a few minutes while Argo rolls out; retry it.
   Then walk the feature in the user's signed-in Chrome (its Okta session
@@ -110,6 +110,8 @@ opens from the ticket branch. Slices get no label and no walk-through. With
     suite, push, wait for the new build to go live, and walk it again.
     After 3 failed rounds record `UAT: failed` with what you saw in the PR
     body and convert the PR to draft (`gh pr ready --undo`).
-  - **If the label is refused or removed, or the preview is not live in
-    time:** skip the walk-through, say why in the PR body, and carry on.
+  - **If the PR is still waiting in line for a slot, the label is refused
+    or removed, or the preview is not live in time:** skip the walk-through,
+    say why in the PR body (`Preview: queued for a slot` when it is waiting;
+    the reviewer gets the environment when the slot frees), and carry on.
     Never block the ticket on the preview.

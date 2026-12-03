@@ -40,6 +40,7 @@ import {
   humanChangesRequested,
   listMyClosedUnmergedPRs,
   listMyMergedPRs,
+  listLabeledPrNumbers,
   listMyOpenPRs,
   listSuccessfulRunHeadShas,
   listYimbotPrs,
@@ -47,7 +48,9 @@ import {
   mergeableInfo,
   prMergeCommit,
   prDiff,
+  pathExistsAt,
   prState,
+  repoLabelExists,
   repoMergesManually,
   repoSlug,
   type RepoSlug,
@@ -56,6 +59,7 @@ import {
   viewerLogin,
 } from "./gh.ts";
 import { judgeAcceptance, type JudgeRunner } from "./judge.ts";
+import type { PreviewDeps } from "./preview.ts";
 import { describeLabelFilter, parseAfterReleaseLabel, parseLabelFilter } from "./labels.ts";
 import { parseRejectLabel } from "./reject.ts";
 import {
@@ -563,6 +567,47 @@ export async function startDaemon(): Promise<() => void> {
           maxAwaitingReview,
         }
       : null;
+  // Preview step: share the codebase repo's preview environments (PREVIEW_LABEL,
+  // default "preview") among the bot's PRs, never more than PREVIEW_CAP labeled
+  // repo-wide (default 3, the same cap the repo's own gate enforces). Only on
+  // when the repo defines the label, so repos without previews are left alone.
+  const autoPreview = !["false", "off", "no", "0"].includes(envOr("AUTO_PREVIEW", "true").toLowerCase());
+  const previewLabel = envOr("PREVIEW_LABEL", "preview");
+  const previewCapRaw = Number(envOr("PREVIEW_CAP", "3"));
+  const previewCap = Number.isInteger(previewCapRaw) && previewCapRaw >= 0 ? previewCapRaw : 3;
+  let preview: Omit<PreviewDeps, "log"> | null = null;
+  let previewOffReason = "";
+  if (!autoPreview) previewOffReason = "AUTO_PREVIEW is off";
+  else if (!prReview) previewOffReason = "PR review is not configured (needs autonomous mode and a codebase)";
+  if (autoPreview && prReview) {
+    try {
+      if (await repoLabelExists(gh, previewLabel)) {
+        const s = await repoSlug(gh);
+        const slugText = `${s.owner}/${s.name}`;
+        const fixable = prReview.listFixableOpenPRs;
+        preview = {
+          listOpenPRs: fixable,
+          listRepoLabeled: () => listLabeledPrNumbers(gh, previewLabel),
+          prState: (n) => prState(gh, n),
+          prFiles: (n) => prFiles(gh, n),
+          hasPath: (sha, path) => pathExistsAt(gh, slugText, sha, path),
+          addLabel: (n, label) => addLabel(gh, n, label),
+          removeLabel: (n, label) => removeLabel(gh, n, label),
+          label: previewLabel,
+          cap: previewCap,
+        };
+      } else {
+        previewOffReason = `no "${previewLabel}" label in the repo`;
+      }
+    } catch (err) {
+      previewOffReason = `label lookup failed (${err})`;
+    }
+  }
+  console.log(
+    preview
+      ? `[yimbot] preview step ON: up to ${previewCap} "${previewLabel}" PRs repo-wide, released on approval`
+      : `[yimbot] preview step OFF (${previewOffReason})`,
+  );
   console.log(
     ready
       ? `[yimbot] ready step ON: adding "${readyLabelName}" label to clean PRs (autonomous only, ${readySoakMs / 60_000}m soak, up to ${maxQueued} approved PRs queued, ${maxAwaitingReview === undefined ? "no cap" : `max ${maxAwaitingReview}`} awaiting review, never removed)`
@@ -715,6 +760,7 @@ export async function startDaemon(): Promise<() => void> {
     mergedSync,
     qa,
     ready,
+    preview,
     blocked,
     dependencyScan,
   });

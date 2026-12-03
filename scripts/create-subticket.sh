@@ -1,5 +1,5 @@
 #!/bin/bash
-# create-subticket.sh - create a Linear sub-issue for one slice of a split
+# create-subticket.sh - create a Linear sub-issue under a parent
 # ticket and zero the parent ticket's estimate (unless --no-zero-parent, which
 # leaves the parent's estimate alone). Prints two lines: the new
 # subticket identifier, then the slice branch name derived from it.

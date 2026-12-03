@@ -6,7 +6,7 @@ description: Use when pickup-ticket routes a spike ticket (deliverable is an ans
 # Spike Tickets
 
 A spike's output is knowledge, not a PR. There is nothing to ship, so pickup-ticket's PR,
-review, split, and local-server steps do not apply.
+review, and local-server steps do not apply.
 
 1. **Investigate** as cheaply as correctness allows. Any code you write is
    throwaway scaffolding: never open a PR for it.

@@ -177,7 +177,7 @@ test("cardLines status line reads only the section label while the row's status 
 test("cardLines status line reads a merged or held row as its own status, not ready to merge", () => {
   const status = (r: BoardRow) => strip(cardLines(card({ row: r }), 40, 0, "c").at(-1) ?? "");
   assert.equal(status(row({ section: "merge", status: "merged", terminal: true })), "merged");
-  assert.equal(status(row({ section: "merge", status: "merged, waiting on slices" })), "merged, waiting on slices");
+  assert.equal(status(row({ section: "merge", status: "merged, waiting on ticket" })), "merged, waiting on ticket");
   assert.equal(status(row({ section: "review", status: "qa posted", terminal: true })), "qa posted");
 });
 
@@ -231,7 +231,6 @@ test("statusTone maps each emitted status to a tone", () => {
     "draft pr": "wait",
     "ready: r to queue": "wait",
     "waiting on slices": "wait",
-    "merged, waiting on slices": "wait",
     "merged, waiting on ticket": "wait",
     "qa: waiting on children": "wait",
     "qa: awaiting deploy": "wait",

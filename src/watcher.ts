@@ -27,9 +27,7 @@ import {
 import {
   type CleanupDeps,
   cleanupOnce,
-  isSplitParentWorktree,
   type OrphanSweepDeps,
-  readParentSession,
   sanitizeBranchToSession,
   sweepOrphanWorktrees,
   type Worktree,
@@ -82,6 +80,7 @@ import {
 import { freshQaState, loadQaState, type QaPhase, type QaUnit, saveQaState } from "./qa-state.ts";
 import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape } from "./tracker-state.ts";
 import { qaOnce, type QaDeps } from "./qa.ts";
+import { freshPreviewState, type PreviewDeps, previewOnce } from "./preview.ts";
 import { freshRefineState, refineOnce, type RefineDeps } from "./refine.ts";
 import { freshSelfImproveState, selfImproveOnce, type SelfImproveDeps } from "./self-improve.ts";
 import { SELF_IMPROVE_JOBS, type SelfImproveJob } from "./self-improve-jobs.ts";
@@ -128,8 +127,7 @@ export function buildSessionName(identifier: string, title: string): string {
 
 // A ticket session is launched with name == branch, so a PR's head branch
 // resolves to its ticket session name; the fix guard looks for a window there.
-// Re-exported from cleanup.ts, which owns the sanitize rule the split-group
-// integration lookup also depends on.
+// Re-exported from cleanup.ts, which owns the sanitize rule.
 export { sanitizeBranchToSession };
 
 // The sanitized identifier plus a trailing dash — the shared prefix of the
@@ -403,10 +401,6 @@ export type DeployDeps = {
   listWorktrees: () => string[];
   // Create a worktree + session for a launched issue.
   launch: (name: string, issue: LinearIssue) => Promise<void> | void;
-  // Whether a split's integration worktree exists for this identifier. A split
-  // parent matches the tracker rule too (Linear children, zeroed parent), but
-  // its row belongs to the split flow; see reportSplitParentRows.
-  isSplitParent?: (identifier: string) => boolean;
   // Report a Linear tracker's board row this tick.
   reportTracker?: (issue: DeployIssue) => void;
   // Persist the tracker set when it changes.
@@ -448,7 +442,7 @@ export async function deployOnce(state: DeployState, deps: DeployDeps): Promise<
   const worktrees = deps.listWorktrees();
   const trackers = new Set<string>();
   for (const issue of issues) {
-    if (isLinearTracker(issue) && !deps.isSplitParent?.(issue.identifier)) {
+    if (isLinearTracker(issue)) {
       trackers.add(issue.identifier);
       deps.reportTracker?.(issue);
       continue;
@@ -471,18 +465,6 @@ export async function deployOnce(state: DeployState, deps: DeployDeps): Promise<
   for (const id of trackers) if (!state.trackers.has(id)) deps.log(`${id} is a Linear tracker: row only, no session`);
   state.trackers = trackers;
   deps.saveTrackers?.(trackers);
-}
-
-// Whether a split's integration worktree exists for this identifier: a dir under
-// `dir` named with the identifier prefix and carrying the split-parent marker.
-export function splitParentWorktreeFor(
-  identifier: string,
-  worktrees: string[],
-  isMarked: (worktreePath: string) => boolean,
-  dir: string = worktreesDir,
-): boolean {
-  const prefix = identifierPrefix(identifier);
-  return worktrees.some((name) => name.startsWith(prefix) && isMarked(join(dir, name)));
 }
 
 export type DependencyScanDeps = {
@@ -955,6 +937,9 @@ export type WatcherConfig = {
     maxQueued: number;
     maxAwaitingReview?: number;
   } | null;
+  // gh-backed hooks for the preview step; null disables it (AUTO_PREVIEW off, the
+  // repo has no preview label, or gh unavailable). See preview.ts.
+  preview: Omit<PreviewDeps, "log"> | null;
   // gh-backed source for the blocked-by handling (claim deferral + reconcile
   // move-back); null disables both (gh unavailable). Reuses listMyMergedPRs.
   blocked: {
@@ -1374,55 +1359,26 @@ export function manuallyLiveKeys(worktrees: Worktree[], sessions: string[], dir:
   return keys;
 }
 
-export type SplitParentReportDeps = {
+export type ParentRowReportDeps = {
   currentStatus: (key: string) => string | undefined;
   emitStatus: (ev: Omit<YimbotEvent, "ts">) => void;
 };
 
-// A split's slices are their own tickets with their own rows, so none of them
-// can say what the split as a whole is doing. The tracking ticket's row does:
-// "waiting on slices" while any slice PR is open, "tracker ticket" otherwise,
-// since a split parent has no work of its own to be "working" on. Never over a
-// hold status -- that row already owes a human an answer, and this would bury
-// it. The tracker status also never replaces anything but the "working" a
-// fresh session starts with or a wait that ended, so no unrelated row is
-// disturbed.
-export function reportSplitParentRows(
-  rows: { awaiting: string[]; tracking: string[] },
-  deps: SplitParentReportDeps,
-): void {
-  const report = (branches: string[], kind: "awaiting_slices" | "tracking") => {
-    for (const branch of branches) {
-      reportParentRow({ ...deriveKey({ branch }), title: titleFromBranch(branch) }, kind, deps);
-    }
-  };
-  report(rows.awaiting, "awaiting_slices");
-  report(rows.tracking, "tracking");
-}
-
-// A Linear tracker's row (see isLinearTracker): same rule as a split parent
-// with nothing pending, keyed by the ticket identifier since it has no branch.
-export function reportLinearTrackerRow(
-  issue: { identifier: string; title: string },
-  deps: SplitParentReportDeps,
-): void {
-  reportParentRow({ ...deriveKey({ identifier: issue.identifier }), title: issue.title }, "tracking", deps);
-}
-
 const TRACKING_REPLACES = new Set([WORKING_STATUS, AWAITING_SLICES_STATUS]);
 
-// The shared rule for a parent row's status. A wait replaces anything but a
-// hold; the tracker status only replaces the "working" a fresh session starts
-// with or a wait that ended, so no unrelated row is disturbed.
-function reportParentRow(
-  row: { key: string; label: string; title: string },
-  kind: "awaiting_slices" | "tracking",
-  deps: SplitParentReportDeps,
+// A Linear tracker's row (see isLinearTracker), keyed by the ticket identifier
+// since it has no branch. Never over a hold status, which already owes a human
+// an answer, and only over the "working" a fresh session starts with or a
+// status left by an older run, so no unrelated row is disturbed.
+export function reportLinearTrackerRow(
+  issue: { identifier: string; title: string },
+  deps: ParentRowReportDeps,
 ): void {
+  const row = { ...deriveKey({ identifier: issue.identifier }), title: issue.title };
   const current = deps.currentStatus(row.key);
   if (isHoldStatus(current)) return;
-  if (kind === "tracking" && current !== undefined && !TRACKING_REPLACES.has(current)) return;
-  deps.emitStatus({ kind, ...row });
+  if (current !== undefined && !TRACKING_REPLACES.has(current)) return;
+  deps.emitStatus({ kind: "tracking", ...row });
 }
 
 // Board keys of the deploy step's Linear trackers. Like refine and QA rows,
@@ -1431,21 +1387,6 @@ export function liveTrackerKeys(identifiers: Iterable<string>): Set<string> {
   const keys = new Set<string>();
   for (const identifier of identifiers) keys.add(deriveKey({ identifier }).key);
   return keys;
-}
-
-// Board keys of split-slice worktrees under `dir`: those carrying a
-// parent-session marker, which cleanup holds until the whole group resolves.
-// The board shows their merged rows as waiting on the group rather than as
-// manual work or history.
-export function splitSliceKeys(
-  worktrees: Worktree[],
-  readParent: (worktreePath: string) => string | null = readParentSession,
-  dir: string = worktreesDir,
-): Set<string> {
-  return worktreeKeysUnder(
-    worktrees.filter((w) => readParent(w.path) !== null),
-    dir,
-  );
 }
 
 // Board keys of live refine sessions. Refine rows have no worktree, so the
@@ -1644,10 +1585,10 @@ export function unbindReturnKey(key: string): void {
 }
 
 // Whether `git status --porcelain` output holds any change other than yimbot's own
-// marker files (.yimbot-parent-session, .yimbot-launching, .yimbot-split-parent).
+// marker files (.yimbot-launching, plus the .yimbot-parent-session and
+// .yimbot-split-parent that older split worktrees still carry).
 // Those are daemon metadata written into the worktree, not user work, so a worktree
-// dirty only with markers must still count as clean for reap decisions — otherwise a
-// split parent or slice, which always carries a marker, would look permanently dirty.
+// dirty only with markers must still count as clean for reap decisions.
 export function porcelainHasNonMarkerChanges(porcelain: string): boolean {
   return porcelain
     .split("\n")
@@ -1790,7 +1731,6 @@ export function startWatcher(config: WatcherConfig): () => void {
       emitEvent({ kind: "task_started", key, label, title: titleFromBranch(name) });
       return launchSession(name, () => releaseLaunch(deployState, issue.id, issue.identifier, log));
     },
-    isSplitParent: (identifier) => splitParentWorktreeFor(identifier, listWorktreeDirs(), isSplitParentWorktree),
     reportTracker: (issue) => reportLinearTrackerRow(issue, { currentStatus, emitStatus }),
     saveTrackers: saveTrackerState,
     log,
@@ -1994,13 +1934,9 @@ export function startWatcher(config: WatcherConfig): () => void {
         emitStatus({ kind: "merged", key: k.key, label: k.label });
       }
     },
-    rowKeyOf: (branch) => deriveKey({ branch }).key,
     reportHeldMerged: (branches) => setHeldMergedKeys(new Set(branches.map((b) => deriveKey({ branch: b }).key))),
-    reportSplitParents: (rows) => reportSplitParentRows(rows, { currentStatus, emitStatus }),
     listSessions: listTmuxSessions,
     killSession: killTmuxSession,
-    readParentSession,
-    isSplitParent: isSplitParentWorktree,
     log: cleanupLog,
   };
 
@@ -2022,7 +1958,6 @@ export function startWatcher(config: WatcherConfig): () => void {
       ]);
       return new Set([...merged, ...closed].map((p) => p.headRefName));
     },
-    readParentSession,
     hasSessionFor: hasSessionForWorktree,
     isLaunching: (path) => launchMarkerActive(path, LAUNCH_MARKER_TTL_MS),
     ageMs: worktreeAgeMs,
@@ -2165,6 +2100,12 @@ export function startWatcher(config: WatcherConfig): () => void {
     mode: readMode,
     now: () => Date.now(),
     log: readyLog,
+  };
+
+  const previewState = freshPreviewState();
+  const previewDeps: PreviewDeps | null = config.preview && {
+    ...config.preview,
+    log: (msg) => console.log(`[preview] ${msg}`),
   };
 
   const refineLog = (msg: string) => console.log(`[refine] ${msg}`);
@@ -2406,6 +2347,7 @@ export function startWatcher(config: WatcherConfig): () => void {
         saveQaState(qaState);
       }
       if (readyDeps) await readyOnce(readyState, readyDeps);
+      if (previewDeps) await previewOnce(previewState, previewDeps);
       // Refine runs right before claim so an estimate that lands this tick is
       // visible to the claim query on the next one, never mid-selection.
       await refineOnce(refineState, refineDeps);

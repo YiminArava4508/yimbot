@@ -42,7 +42,6 @@ import {
   liveTrackerKeys,
   liveWorktreeKeys,
   manuallyLiveKeys,
-  splitSliceKeys,
   resolveSessionForKey,
   switchToSession,
   unbindReturnKey,
@@ -255,7 +254,6 @@ if (process.stdout.isTTY) {
     openPrKeys,
     prDeps,
     manualLiveKeys: () => manuallyLiveKeys(listGitWorktrees(currentCodebasePath()), listTmuxSessions()),
-    heldSliceKeys: () => splitSliceKeys(listGitWorktrees(currentCodebasePath())),
     heldMergedKeys,
     onToggleFlag: (key, label, flagged) =>
       emitEvent(

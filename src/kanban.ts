@@ -1,6 +1,6 @@
 import { cellWidth, dimWhenDone, fitCell, fmtDuration, grey, prCell, repoCell, titleCell } from "./board-format.ts";
 import { baseStatus } from "./ticket-group.ts";
-import { HELD_MERGED_STATUS, HELD_SLICE_STATUS, MERGED_STATUS, isFlagged, isParentRow, isReadyClaim, type BoardRow, type Section } from "./events.ts";
+import { HELD_MERGED_STATUS, MERGED_STATUS, isFlagged, isParentRow, isReadyClaim, type BoardRow, type Section } from "./events.ts";
 import type { CycleBoard } from "./linear-api.ts";
 
 export type Card = { key: string; title: string; stateName: string; row: BoardRow | null };
@@ -96,7 +96,7 @@ function wrapTitle(text: string, width: number): string[] {
 
 const SECTION_LABEL: Partial<Record<Section, string>> = { review: "ready to review", merge: "ready to merge" };
 
-const OWN_STATUSES = new Set([MERGED_STATUS, HELD_SLICE_STATUS, HELD_MERGED_STATUS]);
+const OWN_STATUSES = new Set([MERGED_STATUS, HELD_MERGED_STATUS]);
 
 function statusText(row: BoardRow): string {
   const base = baseStatus(row.status);

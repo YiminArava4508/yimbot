@@ -7,7 +7,7 @@ import {
   setIssueEstimate,
 } from "./linear-api.ts";
 
-// Mirrors the worktree-dir sanitation in split-pr.sh (alnum/dash, 50 chars) so
+// Mirrors the worktree-dir sanitation in new-session.sh (alnum/dash, 50 chars) so
 // the branch, worktree dir, and tmux session all share one name.
 export function sliceBranchName(identifier: string, title: string): string {
   const slug = title
@@ -33,7 +33,7 @@ export type SliceOptions = {
   description?: string;
 };
 
-// Create one split-slice subticket under a parent ticket: a Linear sub-issue
+// Create one subticket under a parent ticket: a Linear sub-issue
 // inheriting the parent's assignee, with the parent's own estimate zeroed so
 // points live only on the slices. With `claimable`, the sub-issue lands in
 // the team's Todo state and the active cycle instead of Linear's default

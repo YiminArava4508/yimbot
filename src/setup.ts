@@ -494,14 +494,9 @@ export async function runSetup(): Promise<YimbotConfig> {
       role: "cleanup step: tears down merged PRs' worktrees (required for cleanup)",
     },
     {
-      path: join(homedir(), "split-pr.sh"),
-      label: "~/split-pr.sh",
-      role: "adds a PR window per split slice (required for split PRs)",
-    },
-    {
       path: join(homedir(), "create-subticket.sh"),
       label: "~/create-subticket.sh",
-      role: "creates a Linear subticket per split slice (required for split PRs)",
+      role: "creates a Linear subticket (required for after-release flag archives)",
     },
     {
       path: join(homedir(), "flag-archive-check.sh"),
@@ -643,7 +638,6 @@ export async function runSetup(): Promise<YimbotConfig> {
     autoSelfImprove: current.autoSelfImprove,
     autoSelfImproveDeadCodeScan: current.autoSelfImproveDeadCodeScan,
     selfImproveHour: current.selfImproveHour,
-    splitTickets: true,
     agent: current.agent,
     yimbotMaster: current.yimbotMaster,
     autoMasterMerge: current.autoMasterMerge,

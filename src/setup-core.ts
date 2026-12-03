@@ -347,14 +347,9 @@ export const hostLinks: HostLink[] = [
     label: "session teardown (~/end-session.sh)",
   },
   {
-    source: join(repoRoot, "scripts/split-pr.sh"),
-    target: join(homedir(), "split-pr.sh"),
-    label: "split-PR launcher (~/split-pr.sh)",
-  },
-  {
     source: join(repoRoot, "scripts/create-subticket.sh"),
     target: join(homedir(), "create-subticket.sh"),
-    label: "split subticket creator (~/create-subticket.sh)",
+    label: "subticket creator (~/create-subticket.sh)",
   },
   {
     source: join(repoRoot, "scripts/flag-archive-check.sh"),
@@ -417,6 +412,11 @@ export const hostLinks: HostLink[] = [
     label: "local env waiter (~/wait-local-env.sh)",
   },
   {
+    source: join(repoRoot, "scripts/preview-slots.sh"),
+    target: join(homedir(), "preview-slots.sh"),
+    label: "preview slot viewer (~/preview-slots.sh)",
+  },
+  {
     source: join(repoRoot, "scripts/move-ticket.sh"),
     target: join(homedir(), "move-ticket.sh"),
     label: "ticket state mover (~/move-ticket.sh)",
@@ -445,11 +445,6 @@ export const hostLinks: HostLink[] = [
     source: join(repoRoot, "skills/archive-flag-ticket"),
     target: join(homedir(), ".claude/skills/archive-flag-ticket"),
     label: "archive-flag-ticket skill (~/.claude/skills/archive-flag-ticket)",
-  },
-  {
-    source: join(repoRoot, "skills/split-ticket-prs"),
-    target: join(homedir(), ".claude/skills/split-ticket-prs"),
-    label: "split-ticket-prs skill (~/.claude/skills/split-ticket-prs)",
   },
   {
     source: join(repoRoot, "skills/ticket-uat"),

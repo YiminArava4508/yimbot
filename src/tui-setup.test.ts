@@ -63,7 +63,6 @@ const baseConfig: YimbotConfig = {
   refineUsers: "",
   refineLabelFilter: "",
   maxRefining: 1,
-  splitTickets: true,
   autoSelfImprove: false,
   autoSelfImproveDeadCodeScan: true,
   selfImproveHour: 0,

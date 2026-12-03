@@ -37,6 +37,7 @@ import {
 import { type MergedSyncDeps, mergedSyncOnce } from "./merged-sync.ts";
 import { AWAITING_SLICES_STATUS, WORKING_STATUS, currentStatus, deriveKey, fixStartKind, isFixerStatus, isHoldStatus, emitEvent, emitFlagged, emitSection, emitStatus, foldAttention, mergedRowKeys, prRowKey, readEvents, reduceRows, sectionKind, statusFor, ticketKeyOf, titleFromBranch, yieldsToVerdict, type YimbotEvent } from "./events.ts";
 import { loadFixSeenAt, saveFixSeenAt } from "./fix-timers.ts";
+import { loadNudgedChecks, saveNudgedChecks } from "./nudged-checks.ts";
 import type { ChecksInfo, MergeableInfo, MergedPR, OpenPR, PrState, UnresolvedInfo } from "./gh.ts";
 import { setHeldMergedKeys } from "./held-merged.ts";
 import { readMode } from "./mode.ts";
@@ -1867,6 +1868,7 @@ export function startWatcher(config: WatcherConfig): () => void {
   // restart a stuck fixer's 90-minute clock.
   const reviewState = freshReviewState();
   reviewState.fixSeenAt = loadFixSeenAt();
+  reviewState.nudgedChecks = loadNudgedChecks();
   // Per-tick memo for flagState below; reset at the top of every heartbeat.
   let attentionSnapshot: ReturnType<typeof foldAttention> | null = null;
   const prReviewDeps: PrReviewDeps | null = config.prReview && {
@@ -2386,6 +2388,7 @@ export function startWatcher(config: WatcherConfig): () => void {
       if (prReviewDeps) {
         await reviewOnce(reviewState, prReviewDeps);
         saveFixSeenAt(reviewState.fixSeenAt);
+        saveNudgedChecks(reviewState.nudgedChecks);
       }
       if (cleanupDeps) await cleanupOnce(cleanupDeps);
       // The reattach step MUST run after cleanup: cleanup tears down resolved

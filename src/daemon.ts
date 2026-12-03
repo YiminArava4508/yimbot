@@ -312,8 +312,10 @@ export async function startDaemon(): Promise<() => void> {
     fetchFiles: (n) => prFiles(gh, n),
     log: (msg) => console.log(`[queue-gate] ${msg}`),
   });
-  const REQUIRED_CHECKS_TTL_MS = 30 * 60 * 1000;
+  // Half the nudge window, so a ruleset edit shows up before a PR's window can close on a stale list.
+  const REQUIRED_CHECKS_TTL_MS = Math.min(30 * 60 * 1000, (missingChecksNudgeMinutes * 60 * 1000) / 2);
   const requiredChecksCache = new Map<string, { at: number; checks: string[] }>();
+  const warnedNoRequiredChecks = new Set<string>();
   let prReview:
     | {
         // Every repo's open PRs (the board, ready, and cleanup steps).
@@ -379,6 +381,10 @@ export async function startDaemon(): Promise<() => void> {
             const cached = requiredChecksCache.get(key);
             if (cached && Date.now() - cached.at < REQUIRED_CHECKS_TTL_MS) return cached.checks;
             const checks = await requiredChecks(runnerFor(n), baseRef);
+            if (checks.length === 0 && !warnedNoRequiredChecks.has(key)) {
+              warnedNoRequiredChecks.add(key);
+              console.log(`[missing-checks] no required checks in the rulesets for ${key}; the nudge is inactive there (classic branch protection is not read)`);
+            }
             requiredChecksCache.set(key, { at: Date.now(), checks });
             return checks;
           };

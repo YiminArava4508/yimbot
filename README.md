@@ -205,7 +205,13 @@ flowchart TD
   pull_request workflows never fired, so it closes and reopens the PR once to
   re-fire them. If the reopen fails, or the checks are still missing a full
   window after the nudge, it raises the `checks-missing` flag instead of trying
-  again. *(setting: `MISSING_CHECKS_NUDGE_MINUTES`, defaults to 20; 0 turns it
+  again (`pr-closed-reopen` when the PR was left closed and needs a manual
+  reopen). It skips PRs in the merge queue (a pending Aviator check), and it
+  matches a required check by name, by the `workflow / job` form and by a matrix
+  `job (…)` suffix. A required check behind a `paths:` filter never reports on a
+  PR that skips those paths, so add it to `IGNORE_CHECKS`. It reads rulesets only,
+  not classic branch protection, and logs once per repo when it finds none.
+  *(setting: `MISSING_CHECKS_NUDGE_MINUTES`, defaults to 20; 0 turns it
   off)*
 - **Fix merge conflicts (pink):** every heartbeat, for each of your open PRs that
   is conflicting with main, it adds a `pr-<n>-conflict` fix window to that PR's

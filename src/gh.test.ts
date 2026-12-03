@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { NO_MASTER_ACCESS } from "./master.ts";
+import { closeAndReopenPr, missingRequiredChecks, parseRequiredChecks, requiredChecks } from "./gh.ts";
 import { test } from "node:test";
 import {
   parseBlockReason,
@@ -913,4 +914,88 @@ test("squashMergePr and commentOnPr pass exact gh args", async () => {
     ["pr", "merge", "7", "--repo", "o/yimbot", "--squash", "--delete-branch", "--match-head-commit", "abc"],
     ["pr", "comment", "7", "--body", "hello"],
   ]);
+});
+
+function rulesJson(rules: { type: string; contexts?: string[] }[]): string {
+  return JSON.stringify(
+    rules.map((rule) =>
+      rule.contexts
+        ? { type: rule.type, parameters: { required_status_checks: rule.contexts.map((context) => ({ context })) } }
+        : { type: rule.type },
+    ),
+  );
+}
+
+test("parseRequiredChecks collects required_status_checks contexts across rulesets, once each", () => {
+  const json = rulesJson([
+    { type: "pull_request" },
+    { type: "required_status_checks", contexts: ["ci", "pr-size"] },
+    { type: "required_status_checks", contexts: ["ci", "aviator/checks"] },
+  ]);
+  assert.deepEqual(parseRequiredChecks(json), ["ci", "pr-size", "aviator/checks"]);
+});
+
+test("requiredChecks reads the base branch's active rules with the branch URL-encoded", async () => {
+  const { run, calls } = capturingRunner([rulesJson([{ type: "required_status_checks", contexts: ["ci"] }])]);
+  assert.deepEqual(await requiredChecks(run, "release/1.0"), ["ci"]);
+  assert.deepEqual(calls[0], ["api", "repos/{owner}/{repo}/rules/branches/release%2F1.0"]);
+});
+
+function presenceJson(nodes: unknown[]): string {
+  return JSON.stringify({ headRefOid: "head1", baseRefName: "main", statusCheckRollup: nodes });
+}
+
+test("missingRequiredChecks names required checks with no CheckRun or StatusContext on the head", async () => {
+  const { run, calls } = capturingRunner([
+    presenceJson([
+      checkRun("COMPLETED", "SUCCESS", "Find feature envs"),
+      { __typename: "StatusContext", context: "Aviator/Checks", state: "PENDING" },
+    ]),
+  ]);
+  const bases: string[] = [];
+  const result = await missingRequiredChecks(run, 8253, async (base) => {
+    bases.push(base);
+    return ["ci", "pr-size", "aviator/checks"];
+  });
+  assert.deepEqual(result, { missing: ["ci", "pr-size"], headSha: "head1" });
+  assert.deepEqual(bases, ["main"]);
+  assert.deepEqual(calls[0], ["pr", "view", "8253", "--json", "headRefOid,baseRefName,statusCheckRollup"]);
+});
+
+test("missingRequiredChecks reports nothing once every required check has reported, pending or not", async () => {
+  const { run } = capturingRunner([presenceJson([checkRun("IN_PROGRESS", null, "ci"), checkRun("COMPLETED", "FAILURE", "pr-size")])]);
+  assert.deepEqual((await missingRequiredChecks(run, 1, async () => ["ci", "pr-size"])).missing, []);
+});
+
+test("missingRequiredChecks skips required checks the ignore filter drops", async () => {
+  const { run } = capturingRunner([presenceJson([checkRun("COMPLETED", "SUCCESS", "ci")])]);
+  const result = await missingRequiredChecks(run, 1, async () => ["ci", "aviator/checks"], (name) => name === "aviator/checks");
+  assert.deepEqual(result.missing, []);
+});
+
+test("closeAndReopenPr closes the PR, then reopens it", async () => {
+  const { run, calls } = capturingRunner(["", ""]);
+  await closeAndReopenPr(run, 8253);
+  assert.deepEqual(calls, [
+    ["pr", "close", "8253"],
+    ["pr", "reopen", "8253"],
+  ]);
+});
+
+test("closeAndReopenPr retries a failed reopen once, and throws when the retry fails too", async () => {
+  const calls: string[][] = [];
+  let reopenFailures = 1;
+  const flaky: GhRunner = async (args) => {
+    calls.push(args);
+    if (args[1] === "reopen" && reopenFailures-- > 0) throw new Error("502");
+    return "";
+  };
+  await closeAndReopenPr(flaky, 7);
+  assert.equal(calls.filter((args) => args[1] === "reopen").length, 2);
+
+  const alwaysFails: GhRunner = async (args) => {
+    if (args[1] === "reopen") throw new Error("502");
+    return "";
+  };
+  await assert.rejects(closeAndReopenPr(alwaysFails, 7), /502/);
 });

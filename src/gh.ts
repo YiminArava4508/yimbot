@@ -277,6 +277,53 @@ export async function checksInfo(
   return parseChecksInfo(await run(["pr", "view", String(prNumber), "--json", "headRefOid,statusCheckRollup"]), ignore);
 }
 
+export function parseRequiredChecks(json: string): string[] {
+  const rules = JSON.parse(json) as {
+    type: string;
+    parameters?: { required_status_checks?: { context: string }[] };
+  }[];
+  const contexts = rules
+    .filter((rule) => rule.type === "required_status_checks")
+    .flatMap((rule) => rule.parameters?.required_status_checks ?? [])
+    .map((check) => check.context);
+  return [...new Set(contexts)];
+}
+
+// Rulesets, not classic branch protection: the latter needs admin rights to read.
+export async function requiredChecks(run: GhRunner, baseRef: string): Promise<string[]> {
+  return parseRequiredChecks(await run(["api", `repos/{owner}/{repo}/rules/branches/${encodeURIComponent(baseRef)}`]));
+}
+
+export type MissingChecks = { missing: string[]; headSha: string };
+
+// parseChecksInfo cannot see these: a required check that never started has no rollup row.
+export async function missingRequiredChecks(
+  run: GhRunner,
+  prNumber: number,
+  requiredFor: (baseRef: string) => Promise<string[]>,
+  ignore?: (name: string) => boolean,
+): Promise<MissingChecks> {
+  const data = JSON.parse(
+    await run(["pr", "view", String(prNumber), "--json", "headRefOid,baseRefName,statusCheckRollup"]),
+  ) as { headRefOid: string; baseRefName: string; statusCheckRollup?: RollupNode[] };
+  const reported = new Set(
+    (data.statusCheckRollup ?? []).map((node) => (node.context ?? node.name ?? "").toLowerCase()),
+  );
+  const required = await requiredFor(data.baseRefName);
+  const missing = required.filter((name) => !reported.has(name.toLowerCase()) && !ignore?.(name));
+  return { missing, headSha: data.headRefOid };
+}
+
+// A PR left closed gets its worktree torn down by the cleanup step, hence the reopen retry.
+export async function closeAndReopenPr(run: GhRunner, prNumber: number): Promise<void> {
+  await run(["pr", "close", String(prNumber)]);
+  try {
+    await run(["pr", "reopen", String(prNumber)]);
+  } catch {
+    await run(["pr", "reopen", String(prNumber)]);
+  }
+}
+
 export type MergeableState = "mergeable" | "conflicting" | "unknown";
 export type MergeableInfo = { state: MergeableState; headSha: string };
 

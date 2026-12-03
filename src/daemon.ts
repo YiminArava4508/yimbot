@@ -32,6 +32,7 @@ import {
   holderNote,
   removeLabel,
   checksInfo,
+  closeAndReopenPr,
   commentOnPr,
   compareStatus,
   defaultBranch,
@@ -45,12 +46,14 @@ import {
   listYimbotPrs,
   markPrReadyForReview,
   mergeableInfo,
+  missingRequiredChecks,
   prMergeCommit,
   prDiff,
   prState,
   repoMergesManually,
   repoSlug,
   type RepoSlug,
+  requiredChecks,
   squashMergePr,
   unresolvedThreadInfo,
   viewerLogin,
@@ -169,6 +172,10 @@ export async function startDaemon(): Promise<() => void> {
   const reapStaleMinutes = Number(envOr("YIMBOT_FIX_REAP_STALE_MINUTES", "90"));
   if (!Number.isFinite(reapStaleMinutes) || reapStaleMinutes <= 0) {
     throw new Error("YIMBOT_FIX_REAP_STALE_MINUTES must be a positive number");
+  }
+  const missingChecksNudgeMinutes = Number(envOr("MISSING_CHECKS_NUDGE_MINUTES", "20"));
+  if (!Number.isFinite(missingChecksNudgeMinutes) || missingChecksNudgeMinutes < 0) {
+    throw new Error("MISSING_CHECKS_NUDGE_MINUTES must be a non-negative number (0 disables the nudge)");
   }
   if (!existsSync(sessionScriptPath)) {
     throw new Error(`new-session.sh not found at ${sessionScriptPath}`);
@@ -305,6 +312,8 @@ export async function startDaemon(): Promise<() => void> {
     fetchFiles: (n) => prFiles(gh, n),
     log: (msg) => console.log(`[queue-gate] ${msg}`),
   });
+  const REQUIRED_CHECKS_TTL_MS = 30 * 60 * 1000;
+  const requiredChecksCache = new Map<string, { at: number; checks: string[] }>();
   let prReview:
     | {
         // Every repo's open PRs (the board, ready, and cleanup steps).
@@ -321,6 +330,9 @@ export async function startDaemon(): Promise<() => void> {
         holderNote: (n: number) => string | undefined;
         requeue: (n: number) => Promise<number | null>;
         humanChangesRequested: (n: number) => ReturnType<typeof humanChangesRequested>;
+        missingRequiredChecks?: (n: number) => ReturnType<typeof missingRequiredChecks>;
+        nudgeChecks?: (n: number) => Promise<void>;
+        missingChecksNudgeMs?: number;
       }
     | null = null;
   try {
@@ -359,6 +371,22 @@ export async function startDaemon(): Promise<() => void> {
         return null;
       },
       humanChangesRequested: (n) => humanChangesRequested(runnerFor(n), n, trustedReviewers),
+      ...(missingChecksNudgeMinutes > 0 && {
+        missingRequiredChecks: (n: number) => {
+          const repo = slugFor(n);
+          const requiredFor = async (baseRef: string) => {
+            const key = `${repo.owner}/${repo.name}:${baseRef}`;
+            const cached = requiredChecksCache.get(key);
+            if (cached && Date.now() - cached.at < REQUIRED_CHECKS_TTL_MS) return cached.checks;
+            const checks = await requiredChecks(runnerFor(n), baseRef);
+            requiredChecksCache.set(key, { at: Date.now(), checks });
+            return checks;
+          };
+          return missingRequiredChecks(runnerFor(n), n, requiredFor, ignoreChecks);
+        },
+        nudgeChecks: (n: number) => closeAndReopenPr(runnerFor(n), n),
+        missingChecksNudgeMs: missingChecksNudgeMinutes * 60 * 1000,
+      }),
     };
     const extraNote = extraRepos.length ? `; also watching ${extraRepos.join(", ")}` : "";
     console.log(

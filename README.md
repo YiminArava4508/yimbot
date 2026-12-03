@@ -198,6 +198,15 @@ flowchart TD
   are due in the same heartbeat, the comment fix goes first and CI is picked up
   the next tick. Re-triggers only when a push moves the failing commit, so a
   green build never loops. Needs `gh` installed and authenticated.
+- **Nudge checks that never started:** every heartbeat, for each of your
+  non-draft open PRs whose CI is not failing, it compares the checks on the head
+  commit with the base branch's required checks (read from its rulesets). When a
+  required check has not appeared on the same head for the whole window, the
+  pull_request workflows never fired, so it closes and reopens the PR once to
+  re-fire them. If the reopen fails, or the checks are still missing a full
+  window after the nudge, it raises the `checks-missing` flag instead of trying
+  again. *(setting: `MISSING_CHECKS_NUDGE_MINUTES`, defaults to 20; 0 turns it
+  off)*
 - **Fix merge conflicts (pink):** every heartbeat, for each of your open PRs that
   is conflicting with main, it adds a `pr-<n>-conflict` fix window to that PR's
   ticket session (or opens a standalone session) that reads the PR to understand

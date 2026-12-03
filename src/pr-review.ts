@@ -1,4 +1,4 @@
-import type { BlockedInfo, BlockReason, ChecksInfo, HumanChangesRequested, MergeableInfo, OpenPR, PrLifecycle, UnresolvedInfo } from "./gh.ts";
+import type { BlockedInfo, BlockReason, ChecksInfo, HumanChangesRequested, MergeableInfo, MissingChecks, OpenPR, PrLifecycle, UnresolvedInfo } from "./gh.ts";
 import type { Mode } from "./mode.ts";
 
 // The tmux session name for a PR's fix run. Keyed by PR number (not branch) so
@@ -71,6 +71,8 @@ export type ReviewState = {
   // "<prNumber>:<kind>" -> epoch ms the fix was first seen in flight. Drives the
   // stale reap backstop. The watcher persists it (fix-timers.json) across restarts.
   fixSeenAt: Map<string, number>;
+  missingChecksSince: Map<number, { headSha: string; at: number }>;
+  lastNudgedSha: Map<number, string>;
 };
 
 export function freshReviewState(): ReviewState {
@@ -83,6 +85,8 @@ export function freshReviewState(): ReviewState {
     waiting: new Map(),
     requeuedFor: new Map(),
     fixSeenAt: new Map(),
+    missingChecksSince: new Map(),
+    lastNudgedSha: new Map(),
   };
 }
 
@@ -160,6 +164,9 @@ export type PrReviewDeps = {
   spawnConflictFix: (sessionName: string, branch: string, prNumber: number) => void;
   // Launch a merge-queue-blocked fix session (session name, branch to check out, PR number).
   spawnBlockedFix: (sessionName: string, branch: string, prNumber: number) => void;
+  missingRequiredChecks?: (prNumber: number) => Promise<MissingChecks>;
+  nudgeChecks?: (prNumber: number) => Promise<void>;
+  missingChecksNudgeMs?: number;
   log: (msg: string) => void;
 };
 
@@ -322,6 +329,42 @@ async function holdForQueue(
   state.requeuedFor.set(pr.number, held.commentAt);
   deps.log(`re-queued PR #${pr.number} (waited on ${held.waitingOn.map((n) => `#${n}`).join(", ")})`);
   return true;
+}
+
+async function nudgeMissingChecks(pr: OpenPR, state: ReviewState, deps: PrReviewDeps): Promise<void> {
+  const { missingRequiredChecks, nudgeChecks, missingChecksNudgeMs } = deps;
+  if (pr.isDraft || !missingRequiredChecks || !nudgeChecks || missingChecksNudgeMs === undefined) return;
+  let checks: MissingChecks;
+  try {
+    checks = await missingRequiredChecks(pr.number);
+  } catch (err) {
+    deps.log(`missing-check read failed for PR #${pr.number}: ${err}`);
+    return;
+  }
+  if (checks.missing.length === 0) {
+    state.missingChecksSince.delete(pr.number);
+    return;
+  }
+  const since = state.missingChecksSince.get(pr.number);
+  if (since?.headSha !== checks.headSha) {
+    state.missingChecksSince.set(pr.number, { headSha: checks.headSha, at: deps.now() });
+    return;
+  }
+  if (deps.now() - since.at < missingChecksNudgeMs) return;
+  const names = checks.missing.join(", ");
+  if (state.lastNudgedSha.get(pr.number) === checks.headSha) {
+    deps.raiseFlag(pr.number, pr.headRefName, "checks-missing", since.at);
+    return;
+  }
+  state.lastNudgedSha.set(pr.number, checks.headSha);
+  state.missingChecksSince.set(pr.number, { headSha: checks.headSha, at: deps.now() });
+  try {
+    await nudgeChecks(pr.number);
+    deps.log(`closed and reopened PR #${pr.number}: required checks never started @ ${checks.headSha} (${names})`);
+  } catch (err) {
+    deps.raiseFlag(pr.number, pr.headRefName, "checks-missing", deps.now());
+    deps.log(`nudge failed for PR #${pr.number} (${names} missing @ ${checks.headSha}): ${err}`);
+  }
 }
 
 export async function reviewOnce(state: ReviewState, deps: PrReviewDeps): Promise<void> {
@@ -517,7 +560,10 @@ export async function reviewOnce(state: ReviewState, deps: PrReviewDeps): Promis
       deps.log(`checks info failed for PR #${pr.number}: ${err}`);
       continue;
     }
-    if (checks.state !== "failing") continue; // passing/pending/none — nothing to do
+    if (checks.state !== "failing") {
+      await nudgeMissingChecks(pr, state, deps);
+      continue;
+    }
     if (state.lastHandledCiSha.get(pr.number) === checks.headSha) continue; // already handled this red head
     if (pending && pending !== "ci") continue; // another fix kind is starting on the shared worktree; wait
 

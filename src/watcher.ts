@@ -894,7 +894,7 @@ export type WatcherConfig = {
   // listOpenPRs spans every repo (EXTRA_REPOS included) for the board and the
   // ready step; listFixableOpenPRs is the codebase repo's only, since a fix
   // session's worktree is cut from codebasePath.
-  prReview: (Pick<PrReviewDeps, "listOpenPRs" | "unresolvedInfo" | "mergeableInfo" | "checksInfo" | "blockedInfo" | "blockReason" | "prLifecycle" | "holderNote" | "humanChangesRequested"> & {
+  prReview: (Pick<PrReviewDeps, "listOpenPRs" | "unresolvedInfo" | "mergeableInfo" | "checksInfo" | "blockedInfo" | "blockReason" | "prLifecycle" | "holderNote" | "humanChangesRequested" | "missingRequiredChecks" | "nudgeChecks" | "missingChecksNudgeMs"> & {
     listFixableOpenPRs: () => Promise<OpenPR[]>;
     requeue: (prNumber: number) => Promise<number | null>;
   }) | null;
@@ -1886,6 +1886,9 @@ export function startWatcher(config: WatcherConfig): () => void {
     requeue: (prNumber) => config.prReview!.requeue(prNumber),
     mode: readMode,
     humanChangesRequested: config.prReview.humanChangesRequested,
+    missingRequiredChecks: config.prReview.missingRequiredChecks,
+    nudgeChecks: config.prReview.nudgeChecks,
+    missingChecksNudgeMs: config.prReview.missingChecksNudgeMs,
     // Every hook here keys by prRowKey, never the bare branch: a PR whose branch
     // has no ticket slug must land on the same pr:<n> row the readiness and
     // merge steps write, or its fix status strands on a row nothing closes.

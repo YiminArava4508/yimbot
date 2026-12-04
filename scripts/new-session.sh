@@ -30,6 +30,8 @@
 #                          passed to `claude --model`               (Claude default)
 #   IMPL_MODEL             model exported for the implementation
 #                          subagents, read by the pickup-ticket skill (Claude default)
+#   SESSION_LOCALE         UTF-8 locale given to Claude when the
+#                          launching environment has none (launchd)  (en_US.UTF-8)
 
 set -uo pipefail
 
@@ -293,6 +295,21 @@ create_worktree() {
 # if set and passes the implementation model through the environment for the
 # pickup-ticket skill (all optional). Pure (reads env + checks one file);
 # unit-tested via sourcing.
+# Echo env assignments that give a session a UTF-8 locale, or nothing when the
+# effective locale (LC_ALL, then LC_CTYPE, then LANG) is already UTF-8. Without
+# one, Claude Code draws its select pointer and arrows as "?" — which happens
+# when yimbot runs under launchd, which sets no locale, so neither the tmux
+# server nor its panes get one. SESSION_LOCALE overrides the locale used.
+utf8_locale_env() {
+  local effective=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+  case "$effective" in *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) return 0 ;; esac
+  local loc=${SESSION_LOCALE:-en_US.UTF-8}
+  local env="LANG=$loc LC_CTYPE=$loc"
+  # A non-UTF-8 LC_ALL overrides the other two, so it has to be replaced too.
+  [ -n "${LC_ALL:-}" ] && env="$env LC_ALL=$loc"
+  printf '%s' "$env"
+}
+
 build_claude_cmd() {
   local cmd="MREIS_WORKTREE_LOCK_DISABLE=1 claude --permission-mode auto"
   local settings=${SESSION_SETTINGS:-$HOME/.config/yimbot/session-settings.json}
@@ -303,6 +320,9 @@ build_claude_cmd() {
   [ -n "${SESSION_RESUME:-}" ] && cmd="$cmd --continue"
   [ -n "${IMPL_MODEL:-}" ] && cmd="IMPL_MODEL=$IMPL_MODEL $cmd"
   [ -n "${EVENTS_LOG:-}" ] && cmd="EVENTS_LOG=$(printf '%q' "$EVENTS_LOG") $cmd"
+  local locale_env
+  locale_env=$(utf8_locale_env)
+  [ -n "$locale_env" ] && cmd="$locale_env $cmd"
   printf '%s' "$cmd"
 }
 

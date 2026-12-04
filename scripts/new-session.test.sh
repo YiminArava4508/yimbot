@@ -30,6 +30,15 @@ assert_eq "$(IMPL_MODEL=sonnet build_claude_cmd | grep -c 'IMPL_MODEL=sonnet')" 
 assert_eq "$(EVENTS_LOG=/tmp/x/events.jsonl build_claude_cmd | grep -c 'EVENTS_LOG=/tmp/x/events.jsonl')" "1" "passes EVENTS_LOG through"
 assert_eq "$(EVENTS_LOG="/tmp/a b/events.jsonl" build_claude_cmd | grep -c 'EVENTS_LOG=/tmp/a\\ b/events.jsonl')" "1" "quotes EVENTS_LOG with spaces"
 assert_eq "$(unset EVENTS_LOG; build_claude_cmd | grep -c 'EVENTS_LOG')" "0" "omits EVENTS_LOG when unset"
+# Locale: a session launched without a UTF-8 locale (launchd) draws "?" for
+# Claude's select pointer, so build_claude_cmd supplies one only when missing.
+assert_eq "$(unset LC_ALL LC_CTYPE; LANG=en_US.UTF-8 build_claude_cmd | grep -c 'LC_CTYPE=')" "0" "leaves an existing UTF-8 LANG alone"
+assert_eq "$(unset LC_ALL LANG; LC_CTYPE=C.utf8 build_claude_cmd | grep -c 'LANG=')" "0" "accepts a utf8 LC_CTYPE"
+assert_eq "$(unset LC_ALL LC_CTYPE LANG; build_claude_cmd | grep -c '^LANG=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 ')" "1" "adds a UTF-8 locale when none is set"
+assert_eq "$(unset LC_ALL LC_CTYPE; LANG=C build_claude_cmd | grep -c 'LANG=en_US.UTF-8')" "1" "replaces a non-UTF-8 LANG"
+assert_eq "$(unset LC_CTYPE LANG; LC_ALL=C build_claude_cmd | grep -c 'LC_ALL=en_US.UTF-8')" "1" "replaces a non-UTF-8 LC_ALL"
+assert_eq "$(unset LC_ALL LC_CTYPE; LANG=C LC_ALL=en_GB.UTF-8 build_claude_cmd | grep -c 'LANG=')" "0" "a UTF-8 LC_ALL wins over a C LANG"
+assert_eq "$(unset LC_ALL LC_CTYPE LANG; SESSION_LOCALE=C.UTF-8 build_claude_cmd | grep -c 'LANG=C.UTF-8 LC_CTYPE=C.UTF-8')" "1" "honors SESSION_LOCALE"
 
 # Resume mode (SESSION_RESUME) reattaches to the prior conversation with
 # --continue and, in launch_claude_in, sends no seed prompt.

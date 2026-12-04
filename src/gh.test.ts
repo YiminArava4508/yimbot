@@ -382,10 +382,32 @@ test("parseChecksInfo keys a StatusContext by context, distinct from a same-name
 });
 
 test("parseChecksInfo excludes checks matched by the ignore predicate", () => {
+  const gate = { __typename: "StatusContext", context: "mergequeue/gate", state: "PENDING" };
+  const json = rollupJson("sha6", [checkRun("COMPLETED", "SUCCESS"), gate]);
+  assert.equal(parseChecksInfo(json).state, "pending");
+  assert.equal(parseChecksInfo(json, (n) => n === "mergequeue/gate").state, "passing");
+});
+
+test("parseChecksInfo never counts Aviator's in-progress check run as pending, with no ignore set", () => {
+  const aviator = checkRun("IN_PROGRESS", null, "aviator/checks");
+  const json = rollupJson("sha7", [checkRun("COMPLETED", "SUCCESS"), aviator]);
+  assert.deepEqual(parseChecksInfo(json), { state: "passing", headSha: "sha7" });
+});
+
+test("parseChecksInfo never counts Aviator's pending status context as pending, with no ignore set", () => {
   const aviator = { __typename: "StatusContext", context: "aviator/checks", state: "PENDING" };
-  const json = rollupJson("sha6", [checkRun("COMPLETED", "SUCCESS"), aviator]);
-  assert.equal(parseChecksInfo(json).state, "pending"); // aviator/checks keeps it pending
-  assert.equal(parseChecksInfo(json, (n) => n === "aviator/checks").state, "passing"); // excluded → green
+  const json = rollupJson("sha8", [checkRun("COMPLETED", "SUCCESS"), aviator]);
+  assert.equal(parseChecksInfo(json).state, "passing");
+});
+
+test("parseChecksInfo leaves a failing Aviator check to the blocked flow, not the CI verdict", () => {
+  const aviator = { __typename: "StatusContext", context: "aviator/checks", state: "FAILURE" };
+  const json = rollupJson("sha9", [checkRun("COMPLETED", "SUCCESS"), aviator]);
+  assert.equal(parseChecksInfo(json).state, "passing");
+});
+
+test("parseChecksInfo reports none when Aviator's check is the only one", () => {
+  assert.equal(parseChecksInfo(rollupJson("s", [checkRun("IN_PROGRESS", null, "aviator/checks")])).state, "none");
 });
 
 test("parseChecksInfo matches the ignore predicate on a CheckRun name too", () => {

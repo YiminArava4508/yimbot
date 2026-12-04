@@ -247,14 +247,17 @@ function latestPerCheck(nodes: RollupNode[]): RollupNode[] {
 // and lets a labeled PR read as "ready to merge" for as long as the slowest job
 // takes. `pending` means every check so far is green or still running. A rollup node is a CheckRun
 // (status + conclusion) or a StatusContext (state); classify off whichever fields
-// are present so a missing __typename never misreads a node. `ignore` drops
-// matching checks (by CheckRun name or StatusContext context) before classifying,
-// so a merge-queue bot's own gating check — which only completes once the PR is
-// queued to merge — never counts as pending and deadlocks the readiness signal.
+// are present so a missing __typename never misreads a node. Aviator's own check is
+// always dropped: it sits in progress on every open PR until the ready label queues
+// it, so counting it would hold the label back forever, and a queue failure is the
+// blocked flow's to handle. `ignore` drops further checks (by CheckRun name or
+// StatusContext context) an operator lists in IGNORE_CHECKS.
 export function parseChecksInfo(json: string, ignore?: (name: string) => boolean): ChecksInfo {
   const data = JSON.parse(json) as { headRefOid: string; statusCheckRollup: RollupNode[] };
-  const all = latestPerCheck(data.statusCheckRollup ?? []);
-  const nodes = ignore ? all.filter((n) => !ignore(n.name ?? n.context ?? "")) : all;
+  const nodes = latestPerCheck(data.statusCheckRollup ?? []).filter((n) => {
+    const name = n.name ?? n.context ?? "";
+    return !isAviatorCheck(name) && !ignore?.(name);
+  });
   let pending = false;
   let failing = false;
   for (const n of nodes) {
@@ -311,10 +314,14 @@ function satisfies(required: string, reported: string[]): boolean {
   return reported.some((name) => name === want || name.startsWith(`${want} (`));
 }
 
+function isAviatorCheck(name: string): boolean {
+  return /aviator/i.test(name);
+}
+
 // Aviator's check stays pending while the PR sits in the merge queue.
 function isQueued(nodes: RollupNode[]): boolean {
   return nodes.some((node) => {
-    if (!/aviator/i.test(node.context ?? node.name ?? "")) return false;
+    if (!isAviatorCheck(node.context ?? node.name ?? "")) return false;
     return node.state !== undefined ? node.state === "PENDING" : node.status !== "COMPLETED";
   });
 }

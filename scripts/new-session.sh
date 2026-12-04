@@ -288,16 +288,9 @@ create_worktree() {
   fi
 }
 
-# Assemble the claude command. Runs in auto mode so pickup / PR-fix sessions let
-# the classifier auto-approve safe actions and start without the bypass-mode
-# confirmation screen; loads the deny-list settings when present (a safety net
-# that blocks catastrophic commands without prompting); uses the planning model
-# if set and passes the implementation model through the environment for the
-# pickup-ticket skill (all optional). Pure (reads env + checks one file);
-# unit-tested via sourcing.
 # Echo env assignments that give a session a UTF-8 locale, or nothing when the
 # effective locale (LC_ALL, then LC_CTYPE, then LANG) is already UTF-8. Without
-# one, Claude Code draws its select pointer and arrows as "?" — which happens
+# one, Claude Code draws its select pointer and arrows as "?". That happens
 # when yimbot runs under launchd, which sets no locale, so neither the tmux
 # server nor its panes get one. SESSION_LOCALE overrides the locale used.
 utf8_locale_env() {
@@ -310,6 +303,13 @@ utf8_locale_env() {
   printf '%s' "$env"
 }
 
+# Assemble the claude command. Runs in auto mode so pickup / PR-fix sessions let
+# the classifier auto-approve safe actions and start without the bypass-mode
+# confirmation screen; loads the deny-list settings when present (a safety net
+# that blocks catastrophic commands without prompting); uses the planning model
+# if set and passes the implementation model through the environment for the
+# pickup-ticket skill (all optional). Pure (reads env + checks one file);
+# unit-tested via sourcing.
 build_claude_cmd() {
   local cmd="MREIS_WORKTREE_LOCK_DISABLE=1 claude --permission-mode auto"
   local settings=${SESSION_SETTINGS:-$HOME/.config/yimbot/session-settings.json}

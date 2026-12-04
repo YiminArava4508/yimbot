@@ -603,12 +603,12 @@ export async function startDaemon(): Promise<() => void> {
       : null;
   // Preview step: share the codebase repo's preview environments (PREVIEW_LABEL,
   // default "preview") among the bot's PRs, never more than PREVIEW_CAP labeled
-  // repo-wide (default 3, the same cap the repo's own gate enforces). Only on
+  // repo-wide (default 10, the same cap the repo's own gate enforces). Only on
   // when the repo defines the label, so repos without previews are left alone.
   const autoPreview = !["false", "off", "no", "0"].includes(envOr("AUTO_PREVIEW", "true").toLowerCase());
   const previewLabel = envOr("PREVIEW_LABEL", "preview");
-  const previewCapRaw = Number(envOr("PREVIEW_CAP", "3"));
-  const previewCap = Number.isInteger(previewCapRaw) && previewCapRaw >= 0 ? previewCapRaw : 3;
+  const previewCapRaw = Number(envOr("PREVIEW_CAP", "10"));
+  const previewCap = Number.isInteger(previewCapRaw) && previewCapRaw >= 0 ? previewCapRaw : 10;
   let preview: Omit<PreviewDeps, "log"> | null = null;
   let previewOffReason = "";
   if (!autoPreview) previewOffReason = "AUTO_PREVIEW is off";

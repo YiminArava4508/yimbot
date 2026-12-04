@@ -166,7 +166,7 @@ flowchart TD
   `~/preview-slots.sh` lists the slots, the queue in grant order, and the PRs
   that cannot use one with the reason; `~/preview-slots.sh <pr>` checks one PR.
   *(optional; settings: `AUTO_PREVIEW`, on by default; `PREVIEW_LABEL`, defaults
-  to `preview`; `PREVIEW_CAP`, defaults to 3)*
+  to `preview`; `PREVIEW_CAP`, defaults to 10)*
 - **Grab the next task (blue):** while you have fewer than your work-in-progress
   limit of tickets in progress, it pulls your top current-cycle to-do into progress so the
   deploy step picks it up next time. A ticket whose Linear "blocked by" relations

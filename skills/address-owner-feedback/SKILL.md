@@ -22,12 +22,14 @@ comments or resolves threads: yimbot reads the push and handles the follow-up.
 2. **Find the ticket.** The branch slug starts with the ticket id (`eng-123-...`
    is ENG-123, `sc-45-...` is sc-45).
 
-3. **Read the feedback.** Run `~/get-ticket.sh <TICKET>` and list the comments.
-   Find the newest comment containing `yimbot:owner-confirm:<pr>:` (the ping).
-   The feedback is every reply by the ping's mentioned owner under that comment.
-   If the output does not show reply threading, treat the comments after the
-   newest ping by the ping's mentioned owner as the feedback. Ignore replies from
-   anyone else and anything older than the newest ping.
+3. **Read the feedback.** Run `~/get-ticket.sh <TICKET>`. Each comment
+   heading reads `Name (@<displayName>) (<timestamp>)`. Find the newest comment
+   containing `yimbot:owner-confirm:<pr>:` (the ping) and note the
+   `@<displayName>` it mentions: that person is the owner. The feedback is
+   every comment whose heading shows that `(@<displayName>)` with a timestamp
+   after the newest ping. Skip any comment containing `<!-- yimbot:` (yimbot's
+   own reminders and notes), comments from anyone else, and anything older
+   than the newest ping.
 
 4. **Make the change in this session.** Use `superpowers:test-driven-development`:
    a failing test, then the code, then green. Do not delegate to subagents.

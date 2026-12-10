@@ -134,9 +134,11 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      file is missing, treat it as `supervised`). In `supervised` mode pass
      `--draft` (a human marks the PR ready for review); in `autonomous`
      mode open it non-draft. The daemon's review and ready steps process
-     drafts too, so this only gates the merge. This mode rule covers
-     non-gemini PRs; gemini PRs open with --draft in both modes, because the
-     owner confirmation step marks them ready. A `UAT: failed` result from
+     drafts too, so this only gates the merge. One exception: when
+     `"$(dirname "$EVENTS_LOG")/owner-confirm"` says `on` and the ticket is
+     a Linear `eng-*` ticket, a gemini PR opens with `--draft` in both modes,
+     because the owner confirmation step may mark it ready (see Preview
+     below). A `UAT: failed` result from
      step 6a forces `--draft` in either mode, and a failed preview walk-through
      converts the PR back to draft (`gh pr ready --undo`). **Always create a brand-new
      PR; never reopen a previously
@@ -148,13 +150,17 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      add no "Generated with" or "Co-Authored-By" trailers.
    - **Preview (gemini PRs).** Right after `gh pr create`,
      invoke the `ticket-uat` skill now (preview phase). Then check
-     gating: `~/preview-slots.sh <pr>` exits 3 when the PR is not gated by owner
-     confirmation. Then, unless UAT failed, move the ticket to Review as
-     below in both modes, and only in `autonomous` mode also
-     run `gh pr ready <pr>`. Exit 0 means the PR is gated: leave it a draft and
-     do not move a gated ticket to Review. The daemon moves it when the
-     ticket's owner confirms the preview. Any other exit code: retry
-     `~/preview-slots.sh <pr>` once, then treat the PR as gated.
+     gating. The PR is gated by owner confirmation only when all three
+     hold: `"$(dirname "$EVENTS_LOG")/owner-confirm"` says `on` (an unset
+     `EVENTS_LOG` or a missing file means off), the ticket is a Linear
+     `eng-*` ticket (never a Shortcut `sc-*` one), and
+     `~/preview-slots.sh <pr>` exits 0. If the script exits with anything
+     other than 0 or 3, run it once more and use that result. A gated PR
+     stays a draft: do not move a gated ticket to Review. The daemon moves
+     it when the ticket's owner confirms the preview. A PR that is not gated
+     follows the mode rule: unless UAT failed, move the ticket to Review as
+     below in both modes, and in `autonomous` mode, if it opened as a draft,
+     run `gh pr ready <pr>`.
    - **If the change lands in another repo** (a terraform repo, say), branch
      there under the same name as this worktree's branch and open the PR from
      that checkout (`gh pr create` in that directory). The board links a PR to

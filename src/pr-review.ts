@@ -206,9 +206,9 @@ async function reapObjectiveMet(kind: FixKind, prNumber: number, deps: PrReviewD
 // the fixer (up to a 90-minute stale reap). The running fixer is left to finish
 // or be reaped; only new fix work is what a flag holds off.
 //
-// Then skip if any fix (comment, conflict, blocked, or CI) is actively
+// Then skip if any fix (comment, conflict, blocked, CI, or owner) is actively
 // running, then handle in priority order: comments, then conflict, then
-// blocked, then CI. All four fixes
+// blocked, then CI. All five fix kinds
 // share the PR's worktree, so at most one is spawned per PR per tick; the others
 // are picked up a later tick once the running one has ended.
 //

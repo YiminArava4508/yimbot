@@ -39,6 +39,15 @@ export function envUrl(pr: number): string {
   return `https://pr-${pr}-portal.devmk8s.com`;
 }
 
+export function previewWalkMarker(sha: string): string {
+  return `<!-- yimbot:preview-walk:${sha} -->`;
+}
+
+export function ownerReminderHours(raw: string | undefined): number {
+  const hours = Number(raw);
+  return raw?.trim() && Number.isFinite(hours) && hours > 0 ? hours : 24;
+}
+
 export function ownerPingBody(pr: number, sha: string, ownerName: string): string {
   return [
     ownerPingMarker(pr, sha),

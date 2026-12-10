@@ -67,6 +67,11 @@ import {
   parseRequiredChecks,
   PrLeftClosedError,
   requiredChecks,
+  updateBranch,
+  prBody,
+  hasPrCommentWith,
+  ensureRepoLabel,
+  previewBuiltFor,
 } from "./gh.ts";
 
 // Records the args each gh call received so we can assert on them.
@@ -1086,4 +1091,61 @@ test("pathExistsAt: 404 is false, other errors are unknown", async () => {
   };
   assert.equal(await pathExistsAt(fail("gh: Not Found (HTTP 404)"), "o/r", "sha", "a"), false);
   assert.equal(await pathExistsAt(fail("HTTP 502"), "o/r", "sha", "a"), undefined);
+});
+
+test("updateBranch merges the base into the PR branch", async () => {
+  const { run, calls } = capturingRunner([""]);
+  await updateBranch(run, 12);
+  assert.deepEqual(calls[0], ["pr", "update-branch", "12"]);
+});
+
+test("prBody reads the PR body, empty when it has none", async () => {
+  const { run, calls } = capturingRunner([JSON.stringify({ body: "UAT: passed" }), JSON.stringify({ body: null })]);
+  assert.equal(await prBody(run, 12), "UAT: passed");
+  assert.equal(await prBody(run, 12), "");
+  assert.deepEqual(calls[0], ["pr", "view", "12", "--json", "body"]);
+});
+
+test("hasPrCommentWith finds a comment containing the text", async () => {
+  const comments = JSON.stringify({ comments: [{ body: "hi" }, { body: "<!-- yimbot:preview-walk:abc -->\nwalked it" }] });
+  const { run, calls } = capturingRunner([comments, comments]);
+  assert.equal(await hasPrCommentWith(run, 12, "<!-- yimbot:preview-walk:abc -->"), true);
+  assert.equal(await hasPrCommentWith(run, 12, "<!-- yimbot:preview-walk:def -->"), false);
+  assert.deepEqual(calls[0], ["pr", "view", "12", "--json", "comments"]);
+});
+
+test("ensureRepoLabel skips label create when the label exists", async () => {
+  const { run, calls } = capturingRunner([JSON.stringify([{ name: "owner-confirmed" }])]);
+  await ensureRepoLabel(run, "owner-confirmed", "Ticket owner confirmed the feature env");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "label");
+  assert.equal(calls[0][1], "list");
+});
+
+test("ensureRepoLabel creates a missing label with its description", async () => {
+  const { run, calls } = capturingRunner([JSON.stringify([]), ""]);
+  await ensureRepoLabel(run, "owner-confirmed", "Ticket owner confirmed the feature env");
+  assert.deepEqual(calls[1], ["label", "create", "owner-confirmed", "--description", "Ticket owner confirmed the feature env"]);
+});
+
+test("previewBuiltFor asks for the preview runs on one commit", async () => {
+  const { run, calls } = capturingRunner(["[]"]);
+  assert.equal(await previewBuiltFor(run, "abc123"), false);
+  assert.deepEqual(calls[0], [
+    "run", "list", "--workflow", "preview.yaml", "--commit", "abc123",
+    "--json", "status,conclusion", "--limit", "20",
+  ]);
+});
+
+test("previewBuiltFor is true only when a run completed successfully", async () => {
+  const runs = (rows: { status: string; conclusion: string }[]) => capturingRunner([JSON.stringify(rows)]).run;
+  assert.equal(await previewBuiltFor(runs([{ status: "in_progress", conclusion: "" }]), "s"), false);
+  assert.equal(await previewBuiltFor(runs([{ status: "completed", conclusion: "failure" }]), "s"), false);
+  assert.equal(
+    await previewBuiltFor(
+      runs([{ status: "completed", conclusion: "cancelled" }, { status: "completed", conclusion: "success" }]),
+      "s",
+    ),
+    true,
+  );
 });

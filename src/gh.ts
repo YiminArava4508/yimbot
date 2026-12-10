@@ -621,6 +621,11 @@ export async function repoLabelExists(run: GhRunner, label: string): Promise<boo
   return names.includes(label);
 }
 
+export async function ensureRepoLabel(run: GhRunner, name: string, description: string): Promise<void> {
+  if (await repoLabelExists(run, name)) return;
+  await run(["label", "create", name, "--description", description]);
+}
+
 // Whether a repo merges by hand: it has no Aviator config, so the ready label
 // queues nothing there. Only a 404 means "no queue"; any other failure throws.
 export async function repoMergesManually(run: GhRunner, slug: string): Promise<boolean> {
@@ -729,6 +734,34 @@ export async function prDiff(run: GhRunner, prNumber: number): Promise<string> {
 
 export async function prHeadSha(run: GhRunner, prNumber: number): Promise<string> {
   return (await run(["pr", "view", String(prNumber), "--json", "headRefOid", "--jq", ".headRefOid"])).trim();
+}
+
+// Merges the base branch into the PR branch (gh's default; --rebase would rewrite it).
+export async function updateBranch(run: GhRunner, prNumber: number): Promise<void> {
+  await run(["pr", "update-branch", String(prNumber)]);
+}
+
+export async function prBody(run: GhRunner, prNumber: number): Promise<string> {
+  return (JSON.parse(await run(["pr", "view", String(prNumber), "--json", "body"])) as { body?: string | null }).body ?? "";
+}
+
+export async function hasPrCommentWith(run: GhRunner, prNumber: number, text: string): Promise<boolean> {
+  const { comments } = JSON.parse(await run(["pr", "view", String(prNumber), "--json", "comments"])) as {
+    comments?: { body: string }[];
+  };
+  return (comments ?? []).some((c) => c.body.includes(text));
+}
+
+// Whether gemini's preview workflow finished a build of `sha`. preview-live
+// stays on a PR through a rebuild, so the label alone does not say which head is up.
+export async function previewBuiltFor(run: GhRunner, sha: string): Promise<boolean> {
+  const runs = JSON.parse(
+    await run([
+      "run", "list", "--workflow", "preview.yaml", "--commit", sha,
+      "--json", "status,conclusion", "--limit", "20",
+    ]),
+  ) as { status: string; conclusion: string }[];
+  return runs.some((r) => r.status === "completed" && r.conclusion === "success");
 }
 
 export function parseRunHeadShas(json: string): string[] {

@@ -9,6 +9,8 @@ import {
   ownerConfirmOnce,
   ownerPingBody,
   ownerReminderBody,
+  ownerReminderHours,
+  previewWalkMarker,
   reapDelayMs,
   WALK_SETTLE_MS,
 } from "./owner-confirm.ts";
@@ -163,6 +165,20 @@ test("helpers: env URL, ping and reminder bodies", () => {
   assert.ok(reminder.includes("<!-- yimbot:owner-reminder -->"));
   assert.equal(OWNER_CONFIRM_LABEL, "owner-confirmed");
   assert.equal(WALK_SETTLE_MS, 30 * 60_000);
+});
+
+test("previewWalkMarker keys the walk comment by head sha", () => {
+  assert.equal(previewWalkMarker("abc123"), "<!-- yimbot:preview-walk:abc123 -->");
+});
+
+test("ownerReminderHours takes a positive number and falls back to 24", () => {
+  assert.equal(ownerReminderHours(undefined), 24);
+  assert.equal(ownerReminderHours(""), 24);
+  assert.equal(ownerReminderHours("junk"), 24);
+  assert.equal(ownerReminderHours("0"), 24);
+  assert.equal(ownerReminderHours("-3"), 24);
+  assert.equal(ownerReminderHours("6"), 6);
+  assert.equal(ownerReminderHours("1.5"), 1.5);
 });
 
 test("drops entries for PRs no longer open", async () => {

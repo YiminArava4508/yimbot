@@ -61,7 +61,11 @@ export type PrReadyDeps = {
     manual: boolean,
     approved: boolean,
     changesRequested: boolean,
+    awaitingOwner: boolean,
   ) => void;
+  // Whether a PR got its owner-confirm ping but not the owner-confirmed label
+  // yet. Such a PR never gets the ready label from the bot. Absent means false.
+  awaitingOwner?: (prNumber: number, labels: string[]) => boolean;
   // Whether the PR's repo has no merge queue, so a ready PR waits on a human
   // to merge it whatever its labels say. Absent means every repo is queued.
   mergesManually?: (prNumber: number) => Promise<boolean>;
@@ -150,7 +154,9 @@ export function boardReadyKind(
   manual = false,
   approved = true,
   changesRequested = false,
+  awaitingOwner = false,
 ): EventKind {
+  if (awaitingOwner) return "awaiting_owner";
   if (isDraft) return "draft_pr";
   if (manual) return "ready_manual";
   if (hasLabel && changesRequested) return "changes_requested";
@@ -296,12 +302,14 @@ export async function readyOnce(state: ReadyState, deps: PrReadyDeps): Promise<v
       continue; // blocked-fix flow owns this PR's labels
     }
     if (manual === undefined) continue;
-    deps.onVerdict?.(pr.number, verdict, hasLabel, live.isDraft, reason, manual, live.approved, live.changesRequested);
+    const awaitingOwner = deps.awaitingOwner?.(pr.number, live.labels) ?? false;
+    deps.onVerdict?.(pr.number, verdict, hasLabel, live.isDraft, reason, manual, live.approved, live.changesRequested, awaitingOwner);
     if (deps.mode() === "supervised") continue; // the label is a human's to manage
     if (manual) continue;
     // A draft is a human's to promote: never add the label (which queues it to
     // merge). A stale label on a draft is likewise left for a human to clear.
     if (live.isDraft) continue;
+    if (awaitingOwner) continue;
     if (verdict !== "ready" || state.latched.has(pr.number)) continue;
     const soaked = deps.now() - (state.readySince.get(pr.number) ?? deps.now()) >= deps.soakMs;
     if (soaked) candidates.push({ n: pr.number, approved: live.approved, headSha });

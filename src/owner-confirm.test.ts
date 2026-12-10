@@ -1,0 +1,504 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { OwnerThread } from "./linear-api.ts";
+import {
+  envUrl,
+  hasOwnerPing,
+  OWNER_CONFIRM_LABEL,
+  type OwnerConfirmDeps,
+  ownerConfirmOnce,
+  ownerPingBody,
+  ownerReminderBody,
+  WALK_SETTLE_MS,
+} from "./owner-confirm.ts";
+import type { OwnerConfirmState } from "./owner-confirm-state.ts";
+import type { FixKind } from "./pr-review.ts";
+import type { OwnerReplyVerdict } from "./owner-reply.ts";
+
+const T0 = 1_000_000_000_000;
+const HOUR = 60 * 60_000;
+const N = 42;
+const BRANCH = "eng-123-owner-thing";
+
+type Pr = { branch: string; labels: string[]; isDraft: boolean; head: string; body: string; walked: string[] };
+
+function harness(o: Partial<Pr> = {}) {
+  const pr: Pr = {
+    branch: BRANCH,
+    labels: ["preview", "preview-live"],
+    isDraft: true,
+    head: "aaa111",
+    body: "Summary\n\nUAT: passed",
+    walked: [],
+    ...o,
+  };
+  const open = new Map<number, Pr>([[N, pr]]);
+  const thread: OwnerThread = { issueId: "issue-1", owner: { id: "owner", displayName: "ana" }, pings: [] };
+  const verdicts = new Map<string, OwnerReplyVerdict | null>();
+  const calls: string[] = [];
+  const classified: string[] = [];
+  const fail = new Set<string>();
+  let inFlight: FixKind[] = [];
+  let flagged = false;
+  let clock = T0;
+  let nextId = 1;
+  const deps: OwnerConfirmDeps = {
+    listOpenPRs: async () => [...open].map(([number, p]) => ({ number, headRefName: p.branch, isDraft: p.isDraft })),
+    prState: async (n) => {
+      const p = open.get(n)!;
+      return { labels: [...p.labels], isDraft: p.isDraft, approved: false, changesRequested: false };
+    },
+    headSha: async (n) => open.get(n)!.head,
+    prBody: async (n) => open.get(n)!.body,
+    hasWalkComment: async (n, sha) => open.get(n)!.walked.includes(sha),
+    fetchThread: async (identifier, n) => {
+      calls.push(`fetch ${identifier} ${n}`);
+      return structuredClone(thread);
+    },
+    postComment: async (issueId, body, parentId) => {
+      const id = `c${nextId++}`;
+      const sha = /yimbot:owner-confirm:\d+:([0-9a-f]+)/.exec(body)?.[1];
+      if (parentId) calls.push(`reply ${parentId}: ${body}`);
+      else calls.push(`ping ${sha}`);
+      if (sha && !parentId) thread.pings.push({ id, sha, createdAt: clock, thumbsUpBy: [], replies: [] });
+      assert.equal(issueId, "issue-1");
+      return id;
+    },
+    classify: async (reply) => {
+      classified.push(reply);
+      return verdicts.has(reply) ? verdicts.get(reply)! : null;
+    },
+    addLabel: async (n, label) => {
+      calls.push(`label ${label}`);
+      open.get(n)!.labels.push(label);
+    },
+    markReady: async (n) => {
+      calls.push("ready");
+      open.get(n)!.isDraft = false;
+    },
+    moveToReview: async (identifier) => {
+      if (fail.has("move")) throw new Error("linear down");
+      calls.push(`move ${identifier}`);
+    },
+    updateBranch: async () => {
+      calls.push("update");
+    },
+    inFlightFixKinds: () => inFlight,
+    flagged: () => flagged,
+    raiseFlag: (n, branch, reason, signalTs) => {
+      calls.push(`flag ${n} ${branch} ${reason} ${signalTs}`);
+    },
+    spawnOwnerFix: (n, branch) => {
+      calls.push(`spawn ${n} ${branch}`);
+    },
+    emit: (n, branch, kind) => {
+      calls.push(`emit ${kind}`);
+    },
+    previewLabel: "preview",
+    liveLabel: "preview-live",
+    reminderMs: 24 * HOUR,
+    now: () => clock,
+    log: () => {},
+  };
+  const state: OwnerConfirmState = {};
+  return {
+    deps,
+    state,
+    pr,
+    open,
+    thread,
+    verdicts,
+    calls,
+    classified,
+    fail,
+    tick: () => ownerConfirmOnce(state, deps),
+    advance: (ms: number) => {
+      clock += ms;
+    },
+    now: () => clock,
+    setInFlight: (k: FixKind[]) => {
+      inFlight = k;
+    },
+    setFlagged: (f: boolean) => {
+      flagged = f;
+    },
+    reply: (userId: string, body: string) => {
+      const ping = thread.pings[thread.pings.length - 1];
+      ping.replies.push({ id: `r${nextId++}`, userId, body, createdAt: clock });
+    },
+  };
+}
+
+type H = ReturnType<typeof harness>;
+
+async function pinged(h: H): Promise<void> {
+  h.pr.walked.push(h.pr.head);
+  await h.tick();
+  assert.deepEqual(h.calls.filter((c) => c.startsWith("ping")), [`ping ${h.pr.head}`]);
+  h.calls.length = 0;
+}
+
+function acted(h: H): string[] {
+  return h.calls.filter((c) => !c.startsWith("fetch"));
+}
+
+test("helpers: env URL, ping and reminder bodies", () => {
+  assert.equal(envUrl(7), "https://pr-7-portal.devmk8s.com");
+  const ping = ownerPingBody(7, "abc123", "ana");
+  assert.ok(ping.includes("<!-- yimbot:owner-confirm:7:abc123 -->"));
+  assert.ok(ping.includes("@ana"));
+  assert.ok(ping.includes("https://pr-7-portal.devmk8s.com"));
+  assert.ok(ping.includes("good to go"));
+  const reminder = ownerReminderBody(7, "ana");
+  assert.ok(reminder.includes("@ana"));
+  assert.ok(reminder.includes("#7"));
+  assert.equal(OWNER_CONFIRM_LABEL, "owner-confirmed");
+  assert.equal(WALK_SETTLE_MS, 30 * 60_000);
+});
+
+test("drops entries for PRs no longer open", async () => {
+  const h = harness();
+  await pinged(h);
+  assert.ok(hasOwnerPing(h.state, N));
+  h.open.clear();
+  await h.tick();
+  assert.deepEqual(h.state, {});
+  assert.equal(hasOwnerPing(h.state, N), false);
+});
+
+test("a branch without a ticket is left alone", async () => {
+  const h = harness({ branch: "chore-thing" });
+  h.pr.walked.push(h.pr.head);
+  await h.tick();
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.state, {});
+});
+
+test("no ping before the walk settles, ping after 30 minutes live", async () => {
+  const h = harness();
+  await h.tick();
+  h.advance(WALK_SETTLE_MS - 1);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(hasOwnerPing(h.state, N), false);
+  h.advance(1);
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping aaa111"]);
+  assert.equal(h.state[String(N)].pingSha, "aaa111");
+  assert.equal(h.state[String(N)].lastNudgeAt, h.now());
+});
+
+test("the walk-settle clock restarts when the head moves", async () => {
+  const h = harness();
+  await h.tick();
+  h.advance(20 * 60_000);
+  h.pr.head = "bbb222";
+  await h.tick();
+  h.advance(20 * 60_000);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.advance(10 * 60_000);
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping bbb222"]);
+});
+
+test("pings at once when the walk comment for the head exists", async () => {
+  const h = harness({ walked: ["aaa111"] });
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping aaa111"]);
+  assert.deepEqual(h.calls[0], `fetch ENG-123 ${N}`);
+});
+
+test("no ping for a non-draft, a PR without preview-live, or UAT failed", async () => {
+  const cases: Partial<Pr>[] = [
+    { isDraft: false },
+    { labels: ["preview"] },
+    { body: "Summary\n\nUAT: failed (the form does not save)" },
+  ];
+  for (const c of cases) {
+    const h = harness({ walked: ["aaa111"], ...c });
+    await h.tick();
+    h.advance(2 * WALK_SETTLE_MS);
+    await h.tick();
+    assert.deepEqual(acted(h), [], JSON.stringify(c));
+    assert.equal(hasOwnerPing(h.state, N), false);
+  }
+});
+
+test("adopts an existing ping from the thread instead of posting", async () => {
+  const h = harness({ walked: ["aaa111"] });
+  h.thread.pings.push(
+    { id: "old", sha: "999999", createdAt: T0 - 5 * HOUR, thumbsUpBy: [], replies: [] },
+    { id: "new", sha: "aaa111", createdAt: T0 - 2 * HOUR, thumbsUpBy: [], replies: [] },
+  );
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(h.state[String(N)].pingSha, "aaa111");
+  assert.equal(h.state[String(N)].lastNudgeAt, T0 - 2 * HOUR);
+});
+
+test("owner +1 confirms; a +1 from someone else does nothing", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings[0].thumbsUpBy.push("someone");
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.thread.pings[0].thumbsUpBy.push("owner");
+  await h.tick();
+  assert.deepEqual(acted(h), [
+    "label owner-confirmed",
+    "ready",
+    "move ENG-123",
+    "reply c1: Confirmed, moving to review.",
+  ]);
+});
+
+test('a non-owner "lgtm" reply is never classified', async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("lgtm", "approve");
+  h.reply("someone", "lgtm");
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(h.classified, []);
+  assert.deepEqual(acted(h), []);
+});
+
+test("approve reply confirms, neither raises the flag", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("will check tomorrow", "neither");
+  h.reply("owner", "will check tomorrow");
+  const askedAt = h.now();
+  await h.tick();
+  assert.deepEqual(acted(h), [`flag ${N} ${BRANCH} owner-question ${askedAt}`]);
+  h.calls.length = 0;
+  h.advance(HOUR);
+  h.verdicts.set("good to go", "approve");
+  h.reply("owner", "good to go");
+  await h.tick();
+  assert.deepEqual(acted(h), [
+    "label owner-confirmed",
+    "ready",
+    "move ENG-123",
+    "reply c1: Confirmed, moving to review.",
+  ]);
+  assert.deepEqual(h.classified, ["will check tomorrow", "good to go"]);
+});
+
+test("classifier null retries the reply next tick and classifies it once", async () => {
+  const h = harness();
+  await pinged(h);
+  h.reply("owner", "the button is off");
+  h.advance(1);
+  h.reply("owner", "also the color");
+  await h.tick();
+  assert.deepEqual(h.classified, ["the button is off"]);
+  assert.deepEqual(h.state[String(N)].pendingChanges, []);
+  h.verdicts.set("the button is off", "changes");
+  h.verdicts.set("also the color", "changes");
+  h.setInFlight(["ci"]);
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(h.classified, ["the button is off", "the button is off", "also the color"]);
+  assert.equal(h.state[String(N)].pendingChanges.length, 2);
+});
+
+test("a +1 on an older ping does not confirm", async () => {
+  const h = harness();
+  h.thread.pings.push({ id: "old", sha: "999999", createdAt: T0 - 5 * HOUR, thumbsUpBy: ["owner"], replies: [] });
+  h.thread.pings.push({ id: "new", sha: "aaa111", createdAt: T0 - 2 * HOUR, thumbsUpBy: [], replies: [] });
+  h.state[String(N)] = {
+    identifier: "ENG-123",
+    pingSha: "aaa111",
+    lastNudgeAt: T0 - 2 * HOUR,
+    classified: [],
+    pendingChanges: [],
+    fixHead: null,
+    liveSince: null,
+    reap: null,
+    confirmDone: false,
+  };
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+});
+
+test("changes wait while another fix kind runs, then spawn once", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("fix the button", "changes");
+  h.reply("owner", "fix the button");
+  h.setInFlight(["ci"]);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.setInFlight([]);
+  await h.tick();
+  assert.deepEqual(acted(h), [`spawn ${N} ${BRANCH}`]);
+  const entry = h.state[String(N)];
+  assert.deepEqual(entry.pendingChanges, []);
+  assert.equal(entry.fixHead, "aaa111");
+  await h.tick();
+  assert.deepEqual(acted(h), [`spawn ${N} ${BRANCH}`]);
+  assert.deepEqual(h.classified, ["fix the button"]);
+});
+
+test("a flagged PR holds the owner fix", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("fix the button", "changes");
+  h.reply("owner", "fix the button");
+  h.setFlagged(true);
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(h.state[String(N)].pendingChanges.length, 1);
+  h.setFlagged(false);
+  await h.tick();
+  assert.deepEqual(acted(h), [`spawn ${N} ${BRANCH}`]);
+});
+
+test("new ping only after an owner fix round moves the head", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("fix the button", "changes");
+  h.reply("owner", "fix the button");
+  await h.tick();
+  h.calls.length = 0;
+  h.pr.labels = ["preview"];
+  h.pr.head = "bbb222";
+  h.advance(HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.pr.labels.push("preview-live");
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping bbb222"]);
+  const entry = h.state[String(N)];
+  assert.equal(entry.pingSha, "bbb222");
+  assert.equal(entry.fixHead, null);
+  assert.equal(entry.lastNudgeAt, h.now());
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping bbb222"]);
+});
+
+test("a CI push while waiting posts no new ping", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.head = "ccc333";
+  h.advance(HOUR);
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(h.state[String(N)].pingSha, "aaa111");
+});
+
+test("reminder after 24h, then every 24h; none once the owner has replied", async () => {
+  const h = harness();
+  await pinged(h);
+  const reminder = `reply c1: ${ownerReminderBody(N, "ana")}`;
+  h.advance(24 * HOUR - 1);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.advance(1);
+  await h.tick();
+  assert.deepEqual(acted(h), [reminder]);
+  h.advance(24 * HOUR - 1);
+  await h.tick();
+  assert.deepEqual(acted(h), [reminder]);
+  h.advance(1);
+  await h.tick();
+  assert.deepEqual(acted(h), [reminder, reminder]);
+  h.calls.length = 0;
+  h.verdicts.set("will check tomorrow", "neither");
+  h.reply("owner", "will check tomorrow");
+  await h.tick();
+  h.calls.length = 0;
+  h.advance(72 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+});
+
+test("no reminder while the preview label is off", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = [];
+  h.advance(48 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+});
+
+test("confirm runs label, ready, move, reply in order and only once", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings[0].thumbsUpBy.push("owner");
+  await h.tick();
+  await h.tick();
+  h.advance(48 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), [
+    "label owner-confirmed",
+    "ready",
+    "move ENG-123",
+    "reply c1: Confirmed, moving to review.",
+  ]);
+  assert.equal(h.state[String(N)].confirmDone, true);
+});
+
+test("a failed move retries next tick without re-adding the label", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings[0].thumbsUpBy.push("owner");
+  h.fail.add("move");
+  await h.tick();
+  assert.deepEqual(acted(h), ["label owner-confirmed", "ready"]);
+  assert.equal(h.state[String(N)].confirmDone, false);
+  h.fail.delete("move");
+  await h.tick();
+  assert.deepEqual(acted(h), [
+    "label owner-confirmed",
+    "ready",
+    "move ENG-123",
+    "reply c1: Confirmed, moving to review.",
+  ]);
+  assert.equal(h.state[String(N)].confirmDone, true);
+});
+
+test("a PR labeled owner-confirmed without an entry is left alone", async () => {
+  const h = harness({ labels: ["preview", "preview-live", OWNER_CONFIRM_LABEL], walked: ["aaa111"] });
+  await h.tick();
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.state, {});
+});
+
+test("a failed thread read skips the PR for the tick", async () => {
+  const h = harness();
+  await pinged(h);
+  const logs: string[] = [];
+  h.deps.log = (m) => logs.push(m);
+  h.deps.fetchThread = async () => {
+    throw new Error("linear down");
+  };
+  h.advance(48 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /#42/);
+});
+
+test("a new ping lost from state is adopted, not posted twice", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("fix the button", "changes");
+  h.reply("owner", "fix the button");
+  await h.tick();
+  h.advance(HOUR);
+  h.pr.head = "bbb222";
+  await h.tick();
+  h.calls.length = 0;
+  const entry = h.state[String(N)];
+  entry.pingSha = "aaa111";
+  entry.fixHead = "aaa111";
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(entry.pingSha, "bbb222");
+  assert.equal(entry.fixHead, null);
+});

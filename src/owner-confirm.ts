@@ -1,0 +1,275 @@
+// Owner confirmation step: before a reviewer looks at a gated draft PR, the
+// Linear ticket's creator checks its feature env and confirms on the ticket.
+//
+// Per PR each tick:
+//   - ping:    once the env is live and the walk-through settled, post a marked
+//              comment mentioning the owner with the env URL.
+//   - read:    an owner 👍 on the newest ping, or an owner reply classified as
+//              approval, confirms; a reply asking for changes queues an owner
+//              fix session; anything else raises the board flag.
+//   - remind:  every reminderMs without an owner answer, reply in the thread.
+//   - confirm: label owner-confirmed, mark ready, move the ticket to Review and
+//              say so in the thread. Each step is idempotent and retries.
+import { deriveKey, isPrKey } from "./events.ts";
+import type { OpenPR, PrState } from "./gh.ts";
+import { type OwnerPing, type OwnerThread, ownerPingMarker } from "./linear-api.ts";
+import type { OwnerConfirmState, OwnerEntry } from "./owner-confirm-state.ts";
+import type { OwnerReplyVerdict } from "./owner-reply.ts";
+import type { FixKind } from "./pr-review.ts";
+
+export const OWNER_CONFIRM_LABEL = "owner-confirmed";
+export const WALK_SETTLE_MS = 30 * 60_000;
+
+const UAT_FAILED = /^UAT: failed/m;
+const CONFIRMED_REPLY = "Confirmed, moving to review.";
+
+export function envUrl(pr: number): string {
+  return `https://pr-${pr}-portal.devmk8s.com`;
+}
+
+export function ownerPingBody(pr: number, sha: string, ownerName: string): string {
+  return [
+    ownerPingMarker(pr, sha),
+    `@${ownerName} the feature env for #${pr} is up: ${envUrl(pr)}`,
+    `React 👍 or reply "good to go" when it does what you asked; reply with what's off otherwise.`,
+  ].join("\n");
+}
+
+export function ownerReminderBody(pr: number, ownerName: string): string {
+  return `@${ownerName} reminder: the env for #${pr} is still waiting on you.`;
+}
+
+export function hasOwnerPing(state: OwnerConfirmState, pr: number): boolean {
+  return (state[String(pr)]?.pingSha ?? null) !== null;
+}
+
+export type OwnerConfirmDeps = {
+  listOpenPRs: () => Promise<OpenPR[]>;
+  prState: (n: number) => Promise<PrState>;
+  headSha: (n: number) => Promise<string>;
+  prBody: (n: number) => Promise<string>;
+  hasWalkComment: (n: number, sha: string) => Promise<boolean>;
+  fetchThread: (identifier: string, n: number) => Promise<OwnerThread>;
+  postComment: (issueId: string, body: string, parentId?: string) => Promise<string>;
+  classify: (reply: string) => Promise<OwnerReplyVerdict | null>;
+  addLabel: (n: number, label: string) => Promise<void>;
+  markReady: (n: number) => Promise<void>;
+  moveToReview: (identifier: string) => Promise<void>;
+  updateBranch: (n: number) => Promise<void>;
+  inFlightFixKinds: (n: number, branch: string) => FixKind[];
+  flagged: (n: number, branch: string) => boolean;
+  raiseFlag: (n: number, branch: string, reason: string, signalTs: number) => void;
+  spawnOwnerFix: (n: number, branch: string) => void;
+  emit: (n: number, branch: string, kind: "env_reaped") => void;
+  previewLabel: string;
+  liveLabel: string;
+  reminderMs: number;
+  now: () => number;
+  log: (msg: string) => void;
+};
+
+type PrTick = {
+  n: number;
+  branch: string;
+  entry: OwnerEntry;
+  live: PrState;
+  head: string;
+};
+
+function newEntry(identifier: string): OwnerEntry {
+  return {
+    identifier,
+    pingSha: null,
+    lastNudgeAt: 0,
+    classified: [],
+    pendingChanges: [],
+    fixHead: null,
+    liveSince: null,
+    reap: null,
+    confirmDone: false,
+  };
+}
+
+function newestPing(thread: OwnerThread): OwnerPing | undefined {
+  let newest: OwnerPing | undefined;
+  for (const p of thread.pings) if (!newest || p.createdAt >= newest.createdAt) newest = p;
+  return newest;
+}
+
+function ownerAnswered(ping: OwnerPing, ownerId: string): boolean {
+  return ping.thumbsUpBy.includes(ownerId) || ping.replies.some((r) => r.userId === ownerId);
+}
+
+function pruneClosed(state: OwnerConfirmState, prs: OpenPR[]): void {
+  const open = new Set(prs.map((p) => String(p.number)));
+  for (const key of Object.keys(state)) if (!open.has(key)) delete state[key];
+}
+
+async function finishConfirm(
+  deps: OwnerConfirmDeps,
+  n: number,
+  entry: OwnerEntry,
+  live: PrState,
+  thread: OwnerThread,
+): Promise<void> {
+  if (!live.labels.includes(OWNER_CONFIRM_LABEL)) await deps.addLabel(n, OWNER_CONFIRM_LABEL);
+  if (live.isDraft) await deps.markReady(n);
+  await deps.moveToReview(entry.identifier);
+  const ping = newestPing(thread);
+  if (ping) await deps.postComment(thread.issueId, CONFIRMED_REPLY, ping.id);
+  entry.confirmDone = true;
+  deps.log(`PR #${n} confirmed by its owner, moved ${entry.identifier} to review`);
+}
+
+async function walkSettled(deps: OwnerConfirmDeps, n: number, entry: OwnerEntry, head: string): Promise<boolean> {
+  const since = entry.liveSince;
+  if (since && since.sha === head && deps.now() - since.at >= WALK_SETTLE_MS) return true;
+  return deps.hasWalkComment(n, head);
+}
+
+// The entry exists from the first tick the PR is seen live, to hold liveSince
+// for the walk-settle fallback.
+async function firstPing(
+  state: OwnerConfirmState,
+  deps: OwnerConfirmDeps,
+  n: number,
+  identifier: string,
+  live: PrState,
+  head: string,
+): Promise<void> {
+  if (!live.isDraft || !live.labels.includes(deps.liveLabel)) return;
+  const entry = state[String(n)] ?? newEntry(identifier);
+  state[String(n)] = entry;
+  if (entry.liveSince?.sha !== head) entry.liveSince = { sha: head, at: deps.now() };
+  if (UAT_FAILED.test(await deps.prBody(n))) return;
+  if (!(await walkSettled(deps, n, entry, head))) return;
+  const thread = await deps.fetchThread(entry.identifier, n);
+  const existing = newestPing(thread);
+  if (existing) {
+    entry.pingSha = existing.sha;
+    entry.lastNudgeAt = existing.createdAt;
+    deps.log(`PR #${n} already has an owner ping on ${entry.identifier}, adopting it`);
+    return;
+  }
+  await deps.postComment(thread.issueId, ownerPingBody(n, head, thread.owner.displayName));
+  entry.pingSha = head;
+  entry.lastNudgeAt = deps.now();
+  deps.log(`pinged ${thread.owner.displayName} on ${entry.identifier} to check PR #${n}'s feature env`);
+}
+
+// Returns true when the owner confirmed on the newest ping.
+async function readResponse(
+  deps: OwnerConfirmDeps,
+  t: PrTick,
+  ping: OwnerPing,
+  ownerId: string,
+): Promise<boolean> {
+  if (ping.thumbsUpBy.includes(ownerId)) return true;
+  const fresh = ping.replies
+    .filter((r) => r.userId === ownerId && !t.entry.classified.includes(r.id))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  for (const reply of fresh) {
+    const verdict = await deps.classify(reply.body);
+    if (verdict === null) {
+      deps.log(`classifying an owner reply on PR #${t.n} failed, retrying next tick`);
+      return false;
+    }
+    t.entry.classified.push(reply.id);
+    if (verdict === "approve") return true;
+    if (verdict === "changes") t.entry.pendingChanges.push(reply.id);
+    else deps.raiseFlag(t.n, t.branch, "owner-question", reply.createdAt);
+  }
+  return false;
+}
+
+function ownerFix(deps: OwnerConfirmDeps, t: PrTick): void {
+  if (t.entry.pendingChanges.length === 0) return;
+  if (deps.inFlightFixKinds(t.n, t.branch).length > 0 || deps.flagged(t.n, t.branch)) return;
+  deps.spawnOwnerFix(t.n, t.branch);
+  t.entry.pendingChanges = [];
+  t.entry.fixHead = t.head;
+  deps.log(`PR #${t.n}'s owner asked for changes, started an owner fix session`);
+}
+
+// Only an owner fix round earns a new ping; other pushes keep the current ping
+// as the one to answer.
+async function nextPingOrRemind(
+  deps: OwnerConfirmDeps,
+  t: PrTick,
+  thread: OwnerThread,
+  ping: OwnerPing,
+): Promise<void> {
+  const { entry } = t;
+  if (entry.fixHead !== null && t.head !== entry.fixHead && t.live.labels.includes(deps.liveLabel)) {
+    await deps.postComment(thread.issueId, ownerPingBody(t.n, t.head, thread.owner.displayName));
+    entry.pingSha = t.head;
+    entry.lastNudgeAt = deps.now();
+    entry.fixHead = null;
+    deps.log(`pinged ${thread.owner.displayName} again on ${entry.identifier} after PR #${t.n}'s owner fix`);
+    return;
+  }
+  if (ownerAnswered(ping, thread.owner.id)) return;
+  if (!t.live.labels.includes(deps.previewLabel)) return;
+  if (deps.now() - entry.lastNudgeAt < deps.reminderMs) return;
+  await deps.postComment(thread.issueId, ownerReminderBody(t.n, thread.owner.displayName), ping.id);
+  entry.lastNudgeAt = deps.now();
+  deps.log(`reminded ${thread.owner.displayName} about PR #${t.n}'s feature env`);
+}
+
+async function stepPr(state: OwnerConfirmState, deps: OwnerConfirmDeps, pr: OpenPR, identifier: string): Promise<void> {
+  const n = pr.number;
+  const branch = pr.headRefName;
+  const existing = state[String(n)];
+  const live = await deps.prState(n);
+  // Only a PR this step tracks gets its confirm steps finished.
+  if (live.labels.includes(OWNER_CONFIRM_LABEL)) {
+    if (!existing || existing.confirmDone) return;
+    await finishConfirm(deps, n, existing, live, await deps.fetchThread(existing.identifier, n));
+    return;
+  }
+  const head = await deps.headSha(n);
+  if (!existing || existing.pingSha === null) {
+    await firstPing(state, deps, n, identifier, live, head);
+    return;
+  }
+  const t: PrTick = { n, branch, entry: existing, live, head };
+  const thread = await deps.fetchThread(existing.identifier, n);
+  const ping = newestPing(thread);
+  if (!ping) {
+    deps.log(`PR #${n}'s owner ping is missing from ${existing.identifier}, skipping it this tick`);
+    return;
+  }
+  // A ping this step posted but never saved (a lost state write) becomes the
+  // current one, including the ping that ends an owner fix round.
+  if (ping.sha !== existing.pingSha) {
+    existing.pingSha = ping.sha;
+    existing.lastNudgeAt = ping.createdAt;
+    existing.fixHead = null;
+  }
+  if (await readResponse(deps, t, ping, thread.owner.id)) {
+    await finishConfirm(deps, n, existing, live, thread);
+    return;
+  }
+  ownerFix(deps, t);
+  await nextPingOrRemind(deps, t, thread, ping);
+}
+
+export async function ownerConfirmOnce(state: OwnerConfirmState, deps: OwnerConfirmDeps): Promise<void> {
+  let prs: OpenPR[];
+  try {
+    prs = await deps.listOpenPRs();
+  } catch (err) {
+    deps.log(`listing PRs failed: ${err}`);
+    return;
+  }
+  pruneClosed(state, prs);
+  for (const pr of prs) {
+    const { key } = deriveKey({ branch: pr.headRefName, pr: pr.number });
+    if (isPrKey(key)) continue;
+    try {
+      await stepPr(state, deps, pr, key);
+    } catch (err) {
+      deps.log(`owner confirm for PR #${pr.number} failed, retrying next tick: ${err}`);
+    }
+  }
+}

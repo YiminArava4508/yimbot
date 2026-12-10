@@ -8,6 +8,8 @@
 //              approval, confirms; a reply asking for changes queues an owner
 //              fix session; anything else raises the board flag.
 //   - remind:  every reminderMs without an owner answer, reply in the thread.
+//   - reap:    a lost preview label starts a growing retry clock that merges
+//              main so the env rebuilds; reminders pause meanwhile.
 //   - confirm: label owner-confirmed, mark ready, move the ticket to Review and
 //              say so in the thread. Each step is idempotent and retries.
 import { deriveKey, isPrKey } from "./events.ts";
@@ -19,6 +21,11 @@ import type { FixKind } from "./pr-review.ts";
 
 export const OWNER_CONFIRM_LABEL = "owner-confirmed";
 export const WALK_SETTLE_MS = 30 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+
+export function reapDelayMs(retries: number): number {
+  return Math.min(DAY_MS * 2 ** retries, 7 * DAY_MS);
+}
 
 const UAT_FAILED = /^UAT: failed/m;
 // Every reply the step posts carries a hidden marker, so it never reads its
@@ -207,6 +214,43 @@ function ownerFix(deps: OwnerConfirmDeps, t: PrTick): void {
   deps.log(`PR #${t.n}'s owner asked for changes, started an owner fix session`);
 }
 
+async function postFreshPing(deps: OwnerConfirmDeps, t: PrTick, thread: OwnerThread): Promise<void> {
+  const { entry } = t;
+  await deps.postComment(thread.issueId, ownerPingBody(t.n, t.head, thread.owner.displayName));
+  entry.pingSha = t.head;
+  entry.lastNudgeAt = deps.now();
+  entry.fixHead = null;
+  entry.reap = null;
+}
+
+// gemini strips the preview labels from PRs older than 7 days. Merging main
+// moves the head, which rebuilds the env and earns a fresh ping.
+async function reapRetry(deps: OwnerConfirmDeps, t: PrTick, thread: OwnerThread): Promise<void> {
+  const { entry } = t;
+  const reap = entry.reap;
+  if (!reap) {
+    if (t.live.labels.includes(deps.previewLabel)) return;
+    entry.reap = { retries: 0, nextAt: deps.now() + reapDelayMs(0), head: t.head };
+    deps.emit(t.n, t.branch, "env_reaped");
+    deps.log(`PR #${t.n}'s feature env was reaped, retrying in ${reapDelayMs(0) / DAY_MS} day(s)`);
+    return;
+  }
+  if (t.head !== reap.head) {
+    if (!(await envLive(deps, t.n, t.live, t.head))) return;
+    await postFreshPing(deps, t, thread);
+    deps.log(`pinged ${thread.owner.displayName} again on ${entry.identifier} after PR #${t.n}'s env was rebuilt`);
+    return;
+  }
+  if (deps.now() < reap.nextAt) return;
+  try {
+    await deps.updateBranch(t.n);
+  } catch (err) {
+    deps.log(`updating PR #${t.n}'s branch failed, backing off: ${err}`);
+  }
+  reap.retries += 1;
+  reap.nextAt = deps.now() + reapDelayMs(reap.retries);
+}
+
 // Only an owner fix round earns a new ping; other pushes keep the current ping
 // as the one to answer.
 async function nextPingOrRemind(
@@ -217,13 +261,11 @@ async function nextPingOrRemind(
 ): Promise<void> {
   const { entry } = t;
   if (entry.fixHead !== null && t.head !== entry.fixHead && (await envLive(deps, t.n, t.live, t.head))) {
-    await deps.postComment(thread.issueId, ownerPingBody(t.n, t.head, thread.owner.displayName));
-    entry.pingSha = t.head;
-    entry.lastNudgeAt = deps.now();
-    entry.fixHead = null;
+    await postFreshPing(deps, t, thread);
     deps.log(`pinged ${thread.owner.displayName} again on ${entry.identifier} after PR #${t.n}'s owner fix`);
     return;
   }
+  if (entry.reap !== null) return;
   if (ownerAnswered(ping, thread.owner.id)) return;
   if (!t.live.labels.includes(deps.previewLabel)) return;
   if (deps.now() - entry.lastNudgeAt < deps.reminderMs) return;
@@ -267,6 +309,7 @@ async function stepPr(state: OwnerConfirmState, deps: OwnerConfirmDeps, pr: Open
     return;
   }
   ownerFix(deps, t);
+  await reapRetry(deps, t, thread);
   await nextPingOrRemind(deps, t, thread, ping);
 }
 

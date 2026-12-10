@@ -9,6 +9,7 @@ import {
   ownerConfirmOnce,
   ownerPingBody,
   ownerReminderBody,
+  reapDelayMs,
   WALK_SETTLE_MS,
 } from "./owner-confirm.ts";
 import type { OwnerConfirmState } from "./owner-confirm-state.ts";
@@ -431,7 +432,85 @@ test("no reminder while the preview label is off", async () => {
   h.pr.labels = [];
   h.advance(48 * HOUR);
   await h.tick();
+  assert.deepEqual(acted(h), ["emit env_reaped"]);
+});
+
+test("reapDelayMs gives 24h, 48h, 96h, then 7 days", () => {
+  assert.deepEqual([0, 1, 2, 3, 4].map(reapDelayMs), [24, 48, 96, 168, 168].map((h) => h * HOUR));
+});
+
+test("a lost preview label starts the retry clock and emits env_reaped once", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = [];
+  await h.tick();
+  assert.deepEqual(acted(h), ["emit env_reaped"]);
+  assert.deepEqual(h.state[String(N)].reap, { retries: 0, nextAt: h.now() + 24 * HOUR, head: "aaa111" });
+  await h.tick();
+  assert.deepEqual(acted(h), ["emit env_reaped"]);
+});
+
+test("no reminder while reaped", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = [];
+  await h.tick();
+  h.calls.length = 0;
+  h.pr.labels = ["preview"];
+  h.advance(23 * HOUR);
+  await h.tick();
   assert.deepEqual(acted(h), []);
+});
+
+test("retry calls updateBranch at nextAt and backs off, even when it throws", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = [];
+  await h.tick();
+  h.calls.length = 0;
+  h.advance(24 * HOUR - 1);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.advance(1);
+  await h.tick();
+  assert.deepEqual(acted(h), ["update"]);
+  assert.deepEqual(h.state[String(N)].reap, { retries: 1, nextAt: h.now() + 48 * HOUR, head: "aaa111" });
+  h.deps.updateBranch = async () => {
+    throw new Error("conflict");
+  };
+  h.calls.length = 0;
+  h.advance(48 * HOUR);
+  await h.tick();
+  assert.deepEqual(h.state[String(N)].reap, { retries: 2, nextAt: h.now() + 96 * HOUR, head: "aaa111" });
+  h.advance(96 * HOUR - 1);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+});
+
+test("a live new head after a reap posts a fresh ping and clears the clock", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = [];
+  await h.tick();
+  h.calls.length = 0;
+  h.advance(HOUR);
+  h.pr.head = "bbb222";
+  h.pr.labels = ["preview"];
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.pr.labels = ["preview", "preview-live"];
+  h.envDown.add("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.envDown.delete("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping bbb222"]);
+  const entry = h.state[String(N)];
+  assert.equal(entry.reap, null);
+  assert.equal(entry.pingSha, "bbb222");
+  assert.equal(entry.lastNudgeAt, h.now());
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping bbb222"]);
 });
 
 test("confirm runs label, ready, move, reply in order and only once", async () => {

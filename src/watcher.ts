@@ -69,13 +69,12 @@ import { advanceOnce, type AdvanceDeps, freshAdvanceState } from "./pr-advance.t
 import { boardReadyKind, boardReadyToMerge, freshReadyState, type PrReadyDeps, readyOnce } from "./pr-ready.ts";
 import {
   blockedSessionName,
-  ciSessionName,
-  conflictSessionName,
+  ALL_FIX_KINDS,
   type FixKind,
-  fixSessionName,
   freshReviewState,
   type PrReviewDeps,
   reviewOnce,
+  sessionNameFor,
 } from "./pr-review.ts";
 import { freshQaState, loadQaState, type QaPhase, type QaUnit, saveQaState } from "./qa-state.ts";
 import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape } from "./tracker-state.ts";
@@ -1180,24 +1179,18 @@ export function unlockFromFixer(branch: string): void {
 
 // The session/window name for a PR's fix of a given kind.
 function fixNameForKind(prNumber: number, kind: FixKind): string {
-  return kind === "fix"
-    ? fixSessionName(prNumber)
-    : kind === "ci"
-      ? ciSessionName(prNumber)
-      : kind === "conflict"
-        ? conflictSessionName(prNumber)
-        : blockedSessionName(prNumber);
+  return sessionNameFor(kind, prNumber);
 }
 
 // Which fix kinds are currently in flight for a PR. A fix (comment `pr-<n>-fix`,
-// CI `pr-<n>-ci`, conflict `pr-<n>-conflict`, or blocked `pr-<n>-blocked`) lives
+// CI `pr-<n>-ci`, conflict `pr-<n>-conflict`, blocked `pr-<n>-blocked`, or owner `pr-<n>-owner`) lives
 // either as a standalone session (when the ticket session was gone) or as a
 // window inside the branch's ticket session. Any present kind means a fixer is
 // on this PR's shared worktree.
 export function inFlightFixKinds(prNumber: number, branch: string): FixKind[] {
   const ticketSession = sanitizeBranchToSession(branch);
   const kinds: FixKind[] = [];
-  for (const kind of ["fix", "ci", "conflict", "blocked"] as FixKind[]) {
+  for (const kind of ALL_FIX_KINDS) {
     const name = fixNameForKind(prNumber, kind);
     if (tmuxHasSession(name) || tmuxWindowExists(ticketSession, name)) kinds.push(kind);
   }

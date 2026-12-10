@@ -10,6 +10,7 @@ import {
   freshReviewState,
   type PrReviewDeps,
   reviewOnce,
+  sessionNameFor,
 } from "./pr-review.ts";
 
 function pr(number: number, overrides: Partial<OpenPR> = {}): OpenPR {
@@ -815,6 +816,37 @@ test("reviewOnce never reaps a blocked fix, even past reapStaleMs", async () => 
   clock = 1_000_000; // far past the stale threshold
   await reviewOnce(state, d);
   assert.equal(reaped.length, 0);
+});
+
+test("sessionNameFor covers owner", () => {
+  assert.equal(sessionNameFor("owner", 7), "pr-7-owner");
+});
+
+test("reviewOnce never reaps an owner fix on objective", async () => {
+  let clock = 0;
+  const { deps: d, reaped } = deps({
+    inFlightFixKinds: () => ["owner"] as FixKind[],
+    now: () => clock,
+    reapStaleMs: 1000,
+  });
+  const state = freshReviewState();
+  await reviewOnce(state, d);
+  clock = 500;
+  await reviewOnce(state, d);
+  assert.equal(reaped.length, 0);
+  clock = 1_000_000;
+  await reviewOnce(state, d);
+  assert.equal(reaped.length, 1);
+  assert.equal(reaped[0]?.kind, "owner");
+});
+
+test("reviewOnce spawns nothing while an owner fix runs", async () => {
+  const { deps: d, spawned } = deps({
+    inFlightFixKinds: () => ["owner"] as FixKind[],
+    unresolvedInfo: async () => info(2, 5000),
+  });
+  await reviewOnce(freshReviewState(), d);
+  assert.equal(spawned.length, 0);
 });
 
 test("reviewOnce does not reap a blocked fix while the label remains", async () => {

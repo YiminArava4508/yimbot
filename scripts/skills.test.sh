@@ -77,6 +77,10 @@ has "$C" "Prove or skip" "contract skips unproven changes"
 has "$C" "pnpm typecheck" "contract verifies with typecheck"
 
 D="$SK/dead-code-scan/SKILL.md"
+frontmatter_ok address-owner-feedback
+has "$SK/address-owner-feedback/SKILL.md" "never writes to Linear" "owner skill never writes to Linear"
+has "$SK/address-owner-feedback/SKILL.md" "~/get-ticket.sh" "owner skill reads the ticket through the script"
+
 frontmatter_ok dead-code-scan
 has "$D" 'invoke the `self-improve-contract` skill' "scan invokes the contract first"
 has "$D" "Never in scope" "scan lists what it must not touch"

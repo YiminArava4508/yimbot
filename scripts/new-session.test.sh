@@ -67,6 +67,9 @@ assert_eq "$(seed_prompt_for pr-9-conflict | grep -c '#9')" "1" "pr-conflict see
 assert_eq "$(seed_prompt_for pr-9-blocked | grep -c 'fix-pr-blocked skill')" "1" "pr-blocked seed hands off to fix-pr-blocked"
 assert_eq "$(seed_prompt_for pr-9-blocked | grep -c '#9')" "1" "pr-blocked seed names the PR number"
 assert_eq "$(skill_in_prompt "$(seed_prompt_for pr-9-blocked)")" "fix-pr-blocked" "extracts fix-pr-blocked"
+assert_eq "$(seed_prompt_for pr-9-owner | grep -c 'address-owner-feedback skill')" "1" "pr-owner seed hands off to address-owner-feedback"
+assert_eq "$(seed_prompt_for pr-9-owner | grep -c '#9')" "1" "pr-owner seed names the PR number"
+assert_eq "$(skill_in_prompt "$(seed_prompt_for pr-9-owner)")" "address-owner-feedback" "extracts address-owner-feedback"
 assert_eq "$(seed_prompt_for random-name)" "" "unrecognized name yields no seed"
 
 # Preflight helpers survive sourcing.

@@ -569,6 +569,11 @@ export async function runSetup(): Promise<YimbotConfig> {
       role: "review step: unblock a PR kicked out of the merge queue (required for blocked handling)",
     },
     {
+      path: join(homedir(), ".claude/skills/address-owner-feedback"),
+      label: "~/.claude/skills/address-owner-feedback",
+      role: "review step: address the ticket owner's feedback on the feature env (required for owner confirmation)",
+    },
+    {
       path: join(homedir(), ".claude/skills/merge-main"),
       label: "~/.claude/skills/merge-main",
       role: "sync branch with origin/main during CI/conflict fixes (required for PR handling)",

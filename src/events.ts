@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { envOr } from "./env.ts";
 import type { MergedPR, OpenPR } from "./gh.ts";
+import type { FixKind } from "./pr-review.ts";
 
 export type EventKind =
   | "task_started"
@@ -10,6 +11,9 @@ export type EventKind =
   | "ci_fix_started"
   | "conflict_fix_started"
   | "blocked_fix_started"
+  | "owner_fix_started"
+  | "awaiting_owner"
+  | "env_reaped"
   | "blocked_waiting"
   | "queue_held"
   | "fix_ended"
@@ -175,6 +179,9 @@ const STATUS: Partial<Record<EventKind, { status: string; terminal: boolean }>> 
   ci_fix_started: { status: "fixing CI", terminal: false },
   conflict_fix_started: { status: "resolving conflict", terminal: false },
   blocked_fix_started: { status: "unblocking", terminal: false },
+  owner_fix_started: { status: "addressing owner feedback", terminal: false },
+  awaiting_owner: { status: "awaiting owner", terminal: false },
+  env_reaped: { status: "env reaped, retrying", terminal: false },
   // The queue blocked the PR only because of siblings queued ahead of it; the
   // daemon holds it until they land, then re-queues it. No session involved.
   blocked_waiting: { status: "waiting on queue", terminal: false },
@@ -286,6 +293,7 @@ const READY_CLAIM_STATUSES = new Set([
   STATUS.ready_unqueued!.status,
   STATUS.ready_manual!.status,
   STATUS.draft_pr!.status,
+  STATUS.awaiting_owner!.status,
 ]);
 
 export function isReadyClaim(status: string | undefined): boolean {
@@ -297,6 +305,7 @@ const FIXER_STATUSES = new Set([
   STATUS.ci_fix_started!.status,
   STATUS.conflict_fix_started!.status,
   STATUS.blocked_fix_started!.status,
+  STATUS.owner_fix_started!.status,
 ]);
 
 // The statuses a fix session sets when it starts. Only true while that session
@@ -305,11 +314,12 @@ export function isFixerStatus(status: string | undefined): boolean {
   return status !== undefined && FIXER_STATUSES.has(status);
 }
 
-const FIX_START_KIND: Record<"fix" | "ci" | "conflict" | "blocked", EventKind> = {
+const FIX_START_KIND: Record<FixKind, EventKind> = {
   fix: "review_started",
   ci: "ci_fix_started",
   conflict: "conflict_fix_started",
   blocked: "blocked_fix_started",
+  owner: "owner_fix_started",
 };
 
 export function fixStartKind(kind: keyof typeof FIX_START_KIND): EventKind {

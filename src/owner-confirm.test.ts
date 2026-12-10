@@ -19,6 +19,7 @@ const T0 = 1_000_000_000_000;
 const HOUR = 60 * 60_000;
 const N = 42;
 const BRANCH = "eng-123-owner-thing";
+const CONFIRM_REPLY = "reply c1: <!-- yimbot:owner-confirmed -->\nConfirmed, moving to review.";
 
 type Pr = { branch: string; labels: string[]; isDraft: boolean; head: string; body: string; walked: string[] };
 
@@ -38,6 +39,7 @@ function harness(o: Partial<Pr> = {}) {
   const calls: string[] = [];
   const classified: string[] = [];
   const fail = new Set<string>();
+  const envDown = new Set<string>();
   let inFlight: FixKind[] = [];
   let flagged = false;
   let clock = T0;
@@ -51,6 +53,7 @@ function harness(o: Partial<Pr> = {}) {
     headSha: async (n) => open.get(n)!.head,
     prBody: async (n) => open.get(n)!.body,
     hasWalkComment: async (n, sha) => open.get(n)!.walked.includes(sha),
+    envLiveFor: async (_n, sha) => !envDown.has(sha),
     fetchThread: async (identifier, n) => {
       calls.push(`fetch ${identifier} ${n}`);
       return structuredClone(thread);
@@ -61,6 +64,9 @@ function harness(o: Partial<Pr> = {}) {
       if (parentId) calls.push(`reply ${parentId}: ${body}`);
       else calls.push(`ping ${sha}`);
       if (sha && !parentId) thread.pings.push({ id, sha, createdAt: clock, thumbsUpBy: [], replies: [] });
+      // The owner is the viewer here, so the step's own replies come back as owner replies.
+      const parent = thread.pings.find((p) => p.id === parentId);
+      parent?.replies.push({ id, userId: thread.owner.id, body, createdAt: clock });
       assert.equal(issueId, "issue-1");
       return id;
     },
@@ -111,6 +117,7 @@ function harness(o: Partial<Pr> = {}) {
     calls,
     classified,
     fail,
+    envDown,
     tick: () => ownerConfirmOnce(state, deps),
     advance: (ms: number) => {
       clock += ms;
@@ -152,6 +159,7 @@ test("helpers: env URL, ping and reminder bodies", () => {
   const reminder = ownerReminderBody(7, "ana");
   assert.ok(reminder.includes("@ana"));
   assert.ok(reminder.includes("#7"));
+  assert.ok(reminder.includes("<!-- yimbot:owner-reminder -->"));
   assert.equal(OWNER_CONFIRM_LABEL, "owner-confirmed");
   assert.equal(WALK_SETTLE_MS, 30 * 60_000);
 });
@@ -249,7 +257,7 @@ test("owner +1 confirms; a +1 from someone else does nothing", async () => {
     "label owner-confirmed",
     "ready",
     "move ENG-123",
-    "reply c1: Confirmed, moving to review.",
+    CONFIRM_REPLY,
   ]);
 });
 
@@ -281,7 +289,7 @@ test("approve reply confirms, neither raises the flag", async () => {
     "label owner-confirmed",
     "ready",
     "move ENG-123",
-    "reply c1: Confirmed, moving to review.",
+    CONFIRM_REPLY,
   ]);
   assert.deepEqual(h.classified, ["will check tomorrow", "good to go"]);
 });
@@ -438,7 +446,7 @@ test("confirm runs label, ready, move, reply in order and only once", async () =
     "label owner-confirmed",
     "ready",
     "move ENG-123",
-    "reply c1: Confirmed, moving to review.",
+    CONFIRM_REPLY,
   ]);
   assert.equal(h.state[String(N)].confirmDone, true);
 });
@@ -457,7 +465,7 @@ test("a failed move retries next tick without re-adding the label", async () => 
     "label owner-confirmed",
     "ready",
     "move ENG-123",
-    "reply c1: Confirmed, moving to review.",
+    CONFIRM_REPLY,
   ]);
   assert.equal(h.state[String(N)].confirmDone, true);
 });
@@ -501,4 +509,78 @@ test("a new ping lost from state is adopted, not posted twice", async () => {
   assert.deepEqual(acted(h), []);
   assert.equal(entry.pingSha, "bbb222");
   assert.equal(entry.fixHead, null);
+});
+
+test("the step's own replies never count as the owner's when the owner is the viewer", async () => {
+  const h = harness();
+  await pinged(h);
+  const reminder = `reply c1: ${ownerReminderBody(N, "ana")}`;
+  h.advance(24 * HOUR);
+  await h.tick();
+  h.advance(24 * HOUR);
+  await h.tick();
+  h.advance(24 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), [reminder, reminder, reminder]);
+  assert.deepEqual(h.classified, []);
+});
+
+test("a confirm reply already in the thread is not posted again", async () => {
+  const h = harness({ isDraft: false, labels: ["preview", "preview-live", OWNER_CONFIRM_LABEL] });
+  h.thread.pings.push({
+    id: "p1",
+    sha: "aaa111",
+    createdAt: T0,
+    thumbsUpBy: ["owner"],
+    replies: [{ id: "r1", userId: "owner", body: "<!-- yimbot:owner-confirmed -->\nConfirmed, moving to review.", createdAt: T0 }],
+  });
+  h.state[String(N)] = {
+    identifier: "ENG-123",
+    pingSha: "aaa111",
+    lastNudgeAt: T0,
+    classified: [],
+    pendingChanges: [],
+    fixHead: null,
+    liveSince: null,
+    reap: null,
+    confirmDone: false,
+  };
+  await h.tick();
+  assert.deepEqual(acted(h), ["move ENG-123"]);
+  assert.equal(h.state[String(N)].confirmDone, true);
+});
+
+test("no first ping until the env runs the head, and the settle clock waits for it", async () => {
+  const h = harness();
+  h.envDown.add("aaa111");
+  await h.tick();
+  h.advance(2 * WALK_SETTLE_MS);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(h.state[String(N)], undefined);
+  h.envDown.delete("aaa111");
+  await h.tick();
+  h.advance(WALK_SETTLE_MS - 1);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.advance(1);
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping aaa111"]);
+});
+
+test("no new ping after an owner fix until the env runs the new head", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("fix the button", "changes");
+  h.reply("owner", "fix the button");
+  await h.tick();
+  h.calls.length = 0;
+  h.advance(HOUR);
+  h.pr.head = "bbb222";
+  h.envDown.add("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.envDown.delete("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping bbb222"]);
 });

@@ -12,7 +12,7 @@
 //              say so in the thread. Each step is idempotent and retries.
 import { deriveKey, isPrKey } from "./events.ts";
 import type { OpenPR, PrState } from "./gh.ts";
-import { type OwnerPing, type OwnerThread, ownerPingMarker } from "./linear-api.ts";
+import { type OwnerPing, type OwnerReply, type OwnerThread, ownerPingMarker } from "./linear-api.ts";
 import type { OwnerConfirmState, OwnerEntry } from "./owner-confirm-state.ts";
 import type { OwnerReplyVerdict } from "./owner-reply.ts";
 import type { FixKind } from "./pr-review.ts";
@@ -21,7 +21,12 @@ export const OWNER_CONFIRM_LABEL = "owner-confirmed";
 export const WALK_SETTLE_MS = 30 * 60_000;
 
 const UAT_FAILED = /^UAT: failed/m;
-const CONFIRMED_REPLY = "Confirmed, moving to review.";
+// Every reply the step posts carries a hidden marker, so it never reads its
+// own replies as the owner's when the owner is the viewer.
+const BOT_MARKER = "<!-- yimbot:";
+const REMINDER_MARKER = "<!-- yimbot:owner-reminder -->";
+const CONFIRMED_MARKER = "<!-- yimbot:owner-confirmed -->";
+const CONFIRMED_REPLY = `${CONFIRMED_MARKER}\nConfirmed, moving to review.`;
 
 export function envUrl(pr: number): string {
   return `https://pr-${pr}-portal.devmk8s.com`;
@@ -36,7 +41,7 @@ export function ownerPingBody(pr: number, sha: string, ownerName: string): strin
 }
 
 export function ownerReminderBody(pr: number, ownerName: string): string {
-  return `@${ownerName} reminder: the env for #${pr} is still waiting on you.`;
+  return `${REMINDER_MARKER}\n@${ownerName} reminder: the env for #${pr} is still waiting on you.`;
 }
 
 export function hasOwnerPing(state: OwnerConfirmState, pr: number): boolean {
@@ -49,6 +54,8 @@ export type OwnerConfirmDeps = {
   headSha: (n: number) => Promise<string>;
   prBody: (n: number) => Promise<string>;
   hasWalkComment: (n: number, sha: string) => Promise<boolean>;
+  // Whether the preview build for `sha` finished: preview-live stays on through a rebuild.
+  envLiveFor: (n: number, sha: string) => Promise<boolean>;
   fetchThread: (identifier: string, n: number) => Promise<OwnerThread>;
   postComment: (issueId: string, body: string, parentId?: string) => Promise<string>;
   classify: (reply: string) => Promise<OwnerReplyVerdict | null>;
@@ -96,8 +103,16 @@ function newestPing(thread: OwnerThread): OwnerPing | undefined {
   return newest;
 }
 
+function ownerReplies(ping: OwnerPing, ownerId: string): OwnerReply[] {
+  return ping.replies.filter((r) => r.userId === ownerId && !r.body.includes(BOT_MARKER));
+}
+
 function ownerAnswered(ping: OwnerPing, ownerId: string): boolean {
-  return ping.thumbsUpBy.includes(ownerId) || ping.replies.some((r) => r.userId === ownerId);
+  return ping.thumbsUpBy.includes(ownerId) || ownerReplies(ping, ownerId).length > 0;
+}
+
+async function envLive(deps: OwnerConfirmDeps, n: number, live: PrState, head: string): Promise<boolean> {
+  return live.labels.includes(deps.liveLabel) && (await deps.envLiveFor(n, head));
 }
 
 function pruneClosed(state: OwnerConfirmState, prs: OpenPR[]): void {
@@ -116,7 +131,8 @@ async function finishConfirm(
   if (live.isDraft) await deps.markReady(n);
   await deps.moveToReview(entry.identifier);
   const ping = newestPing(thread);
-  if (ping) await deps.postComment(thread.issueId, CONFIRMED_REPLY, ping.id);
+  const replied = ping?.replies.some((r) => r.body.includes(CONFIRMED_MARKER));
+  if (ping && !replied) await deps.postComment(thread.issueId, CONFIRMED_REPLY, ping.id);
   entry.confirmDone = true;
   deps.log(`PR #${n} confirmed by its owner, moved ${entry.identifier} to review`);
 }
@@ -137,7 +153,7 @@ async function firstPing(
   live: PrState,
   head: string,
 ): Promise<void> {
-  if (!live.isDraft || !live.labels.includes(deps.liveLabel)) return;
+  if (!live.isDraft || !(await envLive(deps, n, live, head))) return;
   const entry = state[String(n)] ?? newEntry(identifier);
   state[String(n)] = entry;
   if (entry.liveSince?.sha !== head) entry.liveSince = { sha: head, at: deps.now() };
@@ -165,8 +181,8 @@ async function readResponse(
   ownerId: string,
 ): Promise<boolean> {
   if (ping.thumbsUpBy.includes(ownerId)) return true;
-  const fresh = ping.replies
-    .filter((r) => r.userId === ownerId && !t.entry.classified.includes(r.id))
+  const fresh = ownerReplies(ping, ownerId)
+    .filter((r) => !t.entry.classified.includes(r.id))
     .sort((a, b) => a.createdAt - b.createdAt);
   for (const reply of fresh) {
     const verdict = await deps.classify(reply.body);
@@ -200,7 +216,7 @@ async function nextPingOrRemind(
   ping: OwnerPing,
 ): Promise<void> {
   const { entry } = t;
-  if (entry.fixHead !== null && t.head !== entry.fixHead && t.live.labels.includes(deps.liveLabel)) {
+  if (entry.fixHead !== null && t.head !== entry.fixHead && (await envLive(deps, t.n, t.live, t.head))) {
     await deps.postComment(thread.issueId, ownerPingBody(t.n, t.head, thread.owner.displayName));
     entry.pingSha = t.head;
     entry.lastNudgeAt = deps.now();

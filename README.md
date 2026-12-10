@@ -24,7 +24,8 @@ supervised mode, comments and changes-requested reviews from anyone outside
 `TRUSTED_REVIEWERS` (defaults to the Copilot reviewers) flag the PR and halt every
 fix session on it until you unflag it, the `ready-to-merge` label is never
 written, idle nudges are off, and sessions open PRs as drafts. Autonomous mode
-turns those on.
+turns those on. Gemini PRs open as drafts in both modes, since owner
+confirmation (below) marks them ready.
 
 **Master mode.** One machine can be the master: it runs self-improvement and,
 when `AUTO_MASTER_MERGE` is on, reviews open PRs on the yimbot repo and
@@ -167,6 +168,18 @@ flowchart TD
   that cannot use one with the reason; `~/preview-slots.sh <pr>` checks one PR.
   *(optional; settings: `AUTO_PREVIEW`, on by default; `PREVIEW_LABEL`, defaults
   to `preview`; `PREVIEW_CAP`, defaults to 10)*
+- **Owner confirmation:** when a draft gemini PR's feature environment is live,
+  yimbot pings the ticket's creator on Linear with the preview link (the row
+  shows `awaiting owner`). A thumbs up or an approving reply adds the
+  `owner-confirmed` label, marks the PR ready, and moves the ticket to Review.
+  Each reply is classified as approve, changes, or neither. Changes start a fix
+  session (`addressing owner feedback`) that pushes and pings again; neither is
+  ignored. With no answer it reminds the owner after 24 hours. If the
+  environment is reaped while waiting (`env reaped, retrying`), it asks for a
+  new slot after 24 hours, doubling each retry up to 7 days. The ready step
+  holds `ready-to-merge` until the PR is confirmed. *(optional; settings:
+  `AUTO_OWNER_CONFIRM`, on by default, needs the preview step;
+  `OWNER_REMINDER_HOURS`, defaults to 24)*
 - **Grab the next task (blue):** while you have fewer than your work-in-progress
   limit of tickets in progress, it pulls your top current-cycle to-do into progress so the
   deploy step picks it up next time. A ticket whose Linear "blocked by" relations

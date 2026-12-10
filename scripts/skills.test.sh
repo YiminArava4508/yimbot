@@ -65,6 +65,11 @@ lacks "$SK/refine-ticket/SKILL.md" "SPLIT_TICKETS" "no split switch in refine"
 lacks "$U" "--add-label preview" "sessions never label previews"
 has "$U" "~/preview-slots.sh <pr>" "uat checks preview eligibility"
 has "$U" "Preview: queued for a slot" "a queued PR is noted, not blocked"
+has "$U" "<!-- yimbot:preview-walk:<sha> -->" "walk comment starts with the sha marker"
+has "$PICKUP" "gemini PRs open with --draft in both modes" "gemini PRs always open as drafts"
+has "$PICKUP" 'preview-slots.sh <pr>` exits 3' "pickup handles the not-gated exit"
+has "$PICKUP" 'run `gh pr ready <pr>`' "autonomous not-gated PRs are marked ready"
+has "$PICKUP" "do not move a gated ticket to Review" "gated tickets wait for the owner"
 
 has "$U" "wait-local-env.sh <absolute-worktree-path> 540" "wait exits before the tool timeout"
 

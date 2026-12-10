@@ -62,7 +62,28 @@ export function ownerReminderBody(pr: number, ownerName: string): string {
 }
 
 export function hasOwnerPing(state: OwnerConfirmState, pr: number): boolean {
-  return (state[String(pr)]?.pingSha ?? null) !== null;
+  const entry = state[String(pr)];
+  return entry !== undefined && !entry.exempt && entry.pingSha !== null;
+}
+
+export function isReaped(state: OwnerConfirmState, pr: number): boolean {
+  return (state[String(pr)]?.reap ?? null) !== null;
+}
+
+// An addLabel that creates the repo label first, retrying the create on every
+// call until it succeeds, so a failed setup at startup heals on a later tick.
+export function ensuringLabel(
+  ensure: () => Promise<void>,
+  add: (n: number, label: string) => Promise<void>,
+): (n: number, label: string) => Promise<void> {
+  let ready = false;
+  return async (n, label) => {
+    if (!ready) {
+      await ensure();
+      ready = true;
+    }
+    await add(n, label);
+  };
 }
 
 const OWNER_QUESTION = "owner-question";
@@ -96,6 +117,7 @@ export type OwnerConfirmDeps = {
   clearFlag: (n: number, branch: string, reason: string) => void;
   spawnOwnerFix: (n: number, branch: string) => void;
   emit: (n: number, branch: string, kind: "env_reaped") => void;
+  save?: () => void;
   previewLabel: string;
   liveLabel: string;
   reminderMs: number;
@@ -375,22 +397,45 @@ async function stepPr(state: OwnerConfirmState, deps: OwnerConfirmDeps, pr: Open
   await nextPingOrRemind(deps, t, thread, ping);
 }
 
-export async function ownerConfirmOnce(state: OwnerConfirmState, deps: OwnerConfirmDeps): Promise<void> {
+// Shortcut tickets have no Linear thread to ping on.
+function ownerTicketKey(pr: OpenPR): string | null {
+  const { key } = deriveKey({ branch: pr.headRefName, pr: pr.number });
+  if (isPrKey(key) || key.startsWith("SC-")) return null;
+  return key;
+}
+
+// With exemptOpen, every open PR not yet tracked is recorded as exempt: the
+// first run after rollout never pings a PR that was opened before it. Returns
+// false when the PR list could not be read.
+export async function ownerConfirmOnce(
+  state: OwnerConfirmState,
+  deps: OwnerConfirmDeps,
+  opts: { exemptOpen?: boolean } = {},
+): Promise<boolean> {
   let prs: OpenPR[];
   try {
     prs = await deps.listOpenPRs();
   } catch (err) {
     deps.log(`listing PRs failed: ${err}`);
-    return;
+    return false;
   }
   pruneClosed(state, prs);
+  let exempted = 0;
   for (const pr of prs) {
-    const { key } = deriveKey({ branch: pr.headRefName, pr: pr.number });
-    if (isPrKey(key)) continue;
+    const key = ownerTicketKey(pr);
+    if (key === null) continue;
+    if (opts.exemptOpen && !state[String(pr.number)]) {
+      state[String(pr.number)] = { ...newEntry(key), exempt: true };
+      exempted += 1;
+    }
+    if (state[String(pr.number)]?.exempt) continue;
     try {
       await stepPr(state, deps, pr, key);
     } catch (err) {
       deps.log(`owner confirm for PR #${pr.number} failed, retrying next tick: ${err}`);
     }
+    deps.save?.();
   }
+  if (opts.exemptOpen) deps.log(`recorded ${exempted} open PR(s) as exempt from owner confirmation`);
+  return true;
 }

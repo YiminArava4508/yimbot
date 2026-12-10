@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { OwnerThread } from "./linear-api.ts";
 import {
+  ensuringLabel,
   envUrl,
   hasOwnerPing,
   holdsOwnerFix,
+  isReaped,
   OWNER_CONFIRM_LABEL,
   type OwnerConfirmDeps,
   ownerConfirmOnce,
@@ -114,7 +116,12 @@ function harness(o: Partial<Pr> = {}) {
     log: () => {},
   };
   const state: OwnerConfirmState = {};
+  let saves = 0;
+  deps.save = () => {
+    saves += 1;
+  };
   return {
+    saves: () => saves,
     deps,
     state,
     pr,
@@ -801,4 +808,69 @@ test("an owner fix that ends without a push flags the PR, and a later push posts
   await h.tick();
   await h.tick();
   assert.deepEqual(acted(h), []);
+});
+
+test("PRs open at rollout are exempt: never pinged and never gated", async () => {
+  const h = harness({ walked: ["aaa111"] });
+  assert.equal(await ownerConfirmOnce(h.state, h.deps, { exemptOpen: true }), true);
+  assert.equal(h.state[String(N)].exempt, true);
+  assert.equal(hasOwnerPing(h.state, N), false);
+  h.advance(48 * HOUR);
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(hasOwnerPing(h.state, N), false);
+});
+
+test("an exempt pass that cannot list PRs reports it so the caller retries", async () => {
+  const h = harness();
+  h.deps.listOpenPRs = async () => {
+    throw new Error("gh down");
+  };
+  assert.equal(await ownerConfirmOnce(h.state, h.deps, { exemptOpen: true }), false);
+  assert.deepEqual(h.state, {});
+});
+
+test("a Shortcut branch is skipped, with no Linear thread to read", async () => {
+  const h = harness({ branch: "sc-45-thing", walked: ["aaa111"] });
+  await h.tick();
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.state, {});
+});
+
+test("state is saved after each PR", async () => {
+  const h = harness({ walked: ["aaa111"] });
+  h.open.set(43, { ...h.pr, branch: "eng-124-other" });
+  await h.tick();
+  assert.equal(h.saves(), 2);
+});
+
+test("isReaped follows the reap clock", async () => {
+  const h = harness();
+  await pinged(h);
+  assert.equal(isReaped(h.state, N), false);
+  h.pr.labels = [];
+  await h.tick();
+  assert.equal(isReaped(h.state, N), true);
+  assert.equal(isReaped(h.state, 99), false);
+});
+
+test("ensuringLabel creates the label before the first add and retries until it succeeds", async () => {
+  const calls: string[] = [];
+  let ensureFails = true;
+  const add = ensuringLabel(
+    async () => {
+      calls.push("ensure");
+      if (ensureFails) throw new Error("gh down");
+    },
+    async (n, label) => {
+      calls.push(`add ${n} ${label}`);
+    },
+  );
+  await assert.rejects(add(1, "owner-confirmed"), /gh down/);
+  assert.deepEqual(calls, ["ensure"]);
+  ensureFails = false;
+  await add(1, "owner-confirmed");
+  await add(2, "owner-confirmed");
+  assert.deepEqual(calls, ["ensure", "ensure", "add 1 owner-confirmed", "add 2 owner-confirmed"]);
 });

@@ -69,7 +69,8 @@ import {
 } from "./gh.ts";
 import { judgeAcceptance, type JudgeRunner } from "./judge.ts";
 import type { PreviewDeps } from "./preview.ts";
-import { OWNER_CONFIRM_LABEL, ownerReminderHours, previewWalkMarker } from "./owner-confirm.ts";
+import { ensuringLabel, OWNER_CONFIRM_LABEL, ownerReminderHours, previewWalkMarker } from "./owner-confirm.ts";
+import { writeOwnerConfirmStatus } from "./owner-confirm-state.ts";
 import { describeLabelFilter, parseAfterReleaseLabel, parseLabelFilter } from "./labels.ts";
 import { parseRejectLabel } from "./reject.ts";
 import {
@@ -658,27 +659,30 @@ export async function startDaemon(): Promise<() => void> {
   if (!autoOwnerConfirm) ownerConfirmOffReason = "AUTO_OWNER_CONFIRM is off";
   else if (!preview || !prReview) ownerConfirmOffReason = "the preview step is off";
   if (autoOwnerConfirm && preview && prReview) {
+    const ensureOwnerLabel = () => ensureRepoLabel(gh, OWNER_CONFIRM_LABEL, "Ticket owner confirmed the feature env");
     try {
-      await ensureRepoLabel(gh, OWNER_CONFIRM_LABEL, "Ticket owner confirmed the feature env");
-      ownerConfirm = {
-        listOpenPRs: prReview.listFixableOpenPRs,
-        prState: (n) => prState(gh, n),
-        headSha: (n) => prHeadSha(gh, n),
-        prBody: (n) => prBody(gh, n),
-        hasWalkComment: (n, sha) => hasPrCommentWith(gh, n, previewWalkMarker(sha)),
-        envLiveFor: (_n, sha) => previewBuiltFor(gh, sha),
-        addLabel: (n, label) => addLabel(gh, n, label),
-        markReady: (n) => markPrReadyForReview(gh, n),
-        updateBranch: (n) => updateBranch(gh, n),
-        previewLabel,
-        liveLabel: "preview-live",
-        reminderMs: reminderHours * 60 * 60_000,
-        reviewStateName,
-      };
+      await ensureOwnerLabel();
     } catch (err) {
-      ownerConfirmOffReason = `"${OWNER_CONFIRM_LABEL}" label setup failed (${err})`;
+      console.log(`[yimbot] "${OWNER_CONFIRM_LABEL}" label setup failed, retrying on the first confirm (${err})`);
     }
+    ownerConfirm = {
+      listOpenPRs: prReview.listFixableOpenPRs,
+      prState: (n) => prState(gh, n),
+      headSha: (n) => prHeadSha(gh, n),
+      prBody: (n) => prBody(gh, n),
+      hasWalkComment: (n, sha) => hasPrCommentWith(gh, n, previewWalkMarker(sha)),
+      envLiveFor: (_n, sha) => previewBuiltFor(gh, sha),
+      addLabel: ensuringLabel(ensureOwnerLabel, (n, label) => addLabel(gh, n, label)),
+      markReady: (n) => markPrReadyForReview(gh, n),
+      updateBranch: (n) => updateBranch(gh, n),
+      previewLabel,
+      liveLabel: "preview-live",
+      reminderMs: reminderHours * 60 * 60_000,
+      reviewStateName,
+    };
   }
+  // Sessions read this to decide whether a PR they open waits for its owner.
+  writeOwnerConfirmStatus(ownerConfirm !== null);
   console.log(
     ownerConfirm
       ? `[yimbot] owner confirm step ON: pinging ticket owners on live "${previewLabel}" envs, reminding every ${reminderHours}h`

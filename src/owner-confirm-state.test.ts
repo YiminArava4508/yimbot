@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDir } from "./test-temp.ts";
 import {
   loadOwnerConfirmState,
   ownerConfirmStatePath,
+  ownerConfirmStatusPath,
   parseOwnerConfirmState,
   saveOwnerConfirmState,
+  writeOwnerConfirmStatus,
   type OwnerEntry,
 } from "./owner-confirm-state.ts";
 
@@ -70,6 +73,27 @@ test("an entry with a wrong field type is dropped and valid siblings survive", (
     "9": bad({ pingSha: 5 }),
     "10": bad({ fixHead: 5 }),
     "11": null,
+    "12": bad({ exempt: "yes" }),
   });
   assert.deepEqual(parseOwnerConfirmState(raw), { "1": full });
+});
+
+test("an exempt entry round-trips, and a missing exempt stays absent", () => {
+  withTempEventsLog(() => {
+    const state = { "7": { ...full, exempt: true }, "8": full };
+    saveOwnerConfirmState(state);
+    const loaded = loadOwnerConfirmState();
+    assert.deepEqual(loaded, state);
+    assert.equal("exempt" in loaded["8"], false);
+  });
+});
+
+test("the status file next to the events log says on or off", () => {
+  withTempEventsLog((dir) => {
+    assert.equal(ownerConfirmStatusPath(), join(dir, "owner-confirm"));
+    writeOwnerConfirmStatus(true);
+    assert.equal(readFileSync(ownerConfirmStatusPath(), "utf8"), "on\n");
+    writeOwnerConfirmStatus(false);
+    assert.equal(readFileSync(ownerConfirmStatusPath(), "utf8"), "off\n");
+  });
 });

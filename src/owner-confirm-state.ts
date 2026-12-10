@@ -16,12 +16,28 @@ export type OwnerEntry = {
   liveSince: { sha: string; at: number } | null;
   reap: { retries: number; nextAt: number; head: string } | null;
   confirmDone: boolean;
+  // Open when the step first ran: never pinged and never gated.
+  exempt?: boolean;
 };
 
 export type OwnerConfirmState = Record<string, OwnerEntry>;
 
 export function ownerConfirmStatePath(): string {
   return join(dirname(eventsLogPath()), "owner-confirm.json");
+}
+
+// Whether the daemon runs the step, written at startup so sessions gate their
+// PRs the same way the daemon does.
+export function ownerConfirmStatusPath(): string {
+  return join(dirname(eventsLogPath()), "owner-confirm");
+}
+
+export function writeOwnerConfirmStatus(on: boolean): void {
+  try {
+    writeFileSync(ownerConfirmStatusPath(), on ? "on\n" : "off\n");
+  } catch {
+    // Best-effort, like the mode file: a missing file reads as off.
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,10 +77,11 @@ function parseEntry(value: unknown): OwnerEntry | null {
   if (!isNumber(value.lastNudgeAt)) return null;
   if (!isStringArray(value.classified) || !isStringArray(value.pendingChanges)) return null;
   if (typeof value.confirmDone !== "boolean") return null;
+  if (value.exempt !== undefined && typeof value.exempt !== "boolean") return null;
   const liveSince = parseLiveSince(value.liveSince);
   const reap = parseReap(value.reap);
   if (liveSince === undefined || reap === undefined) return null;
-  return {
+  const entry: OwnerEntry = {
     identifier: value.identifier,
     pingSha: value.pingSha,
     lastNudgeAt: value.lastNudgeAt,
@@ -75,6 +92,8 @@ function parseEntry(value: unknown): OwnerEntry | null {
     reap,
     confirmDone: value.confirmDone,
   };
+  if (value.exempt !== undefined) entry.exempt = value.exempt;
+  return entry;
 }
 
 export function parseOwnerConfirmState(raw: string): OwnerConfirmState {

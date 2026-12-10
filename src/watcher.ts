@@ -1,6 +1,6 @@
 import { filterArchiveReady, freshPrecheckState, type PrecheckResult, type PrecheckState } from "./claim-precheck.ts";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -82,8 +82,8 @@ import { freshQaState, loadQaState, type QaPhase, type QaUnit, saveQaState } fro
 import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape } from "./tracker-state.ts";
 import { qaOnce, type QaDeps } from "./qa.ts";
 import { freshPreviewState, type PreviewDeps, previewOnce } from "./preview.ts";
-import { hasOwnerPing, holdsOwnerFix, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, ownerConfirmOnce } from "./owner-confirm.ts";
-import { loadOwnerConfirmState, saveOwnerConfirmState } from "./owner-confirm-state.ts";
+import { hasOwnerPing, holdsOwnerFix, isReaped, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, ownerConfirmOnce } from "./owner-confirm.ts";
+import { loadOwnerConfirmState, ownerConfirmStatePath, saveOwnerConfirmState } from "./owner-confirm-state.ts";
 import { buildOwnerReplyPrompt, parseOwnerReplyVerdict } from "./owner-reply.ts";
 import { runHeadless, withoutApiKey } from "./headless.ts";
 import { envOr } from "./env.ts";
@@ -947,7 +947,7 @@ export type WatcherConfig = {
   // repo has no preview label, or gh unavailable). See preview.ts.
   preview: Omit<PreviewDeps, "log"> | null;
   // gh-backed hooks for the owner confirmation step; null disables it
-  // (AUTO_OWNER_CONFIRM off, the preview step off, or the label setup failed).
+  // (AUTO_OWNER_CONFIRM off, or the preview step off).
   // The watcher adds the Linear side, the classifier, fix spawning and flags.
   ownerConfirm:
     | (Omit<
@@ -2054,6 +2054,8 @@ export function startWatcher(config: WatcherConfig): () => void {
     return { ...k, repo, prTitle: prTitleByNumber.get(n) };
   };
   // Loaded before the ready step, which holds a pinged PR until its owner confirms.
+  // No state file yet means the step's first run: PRs already open are exempt.
+  let ownerRollout = !existsSync(ownerConfirmStatePath());
   const ownerState = loadOwnerConfirmState();
   const readyDeps: PrReadyDeps | null = config.ready && {
     ...config.ready,
@@ -2096,7 +2098,10 @@ export function startWatcher(config: WatcherConfig): () => void {
       }
       // A PR the overlap gate is holding keeps its "waiting on queue" row until the label goes on.
       if (!hasLabel && currentStatus(k.key) === statusFor("queue_held")?.status) return;
-      emitStatus({ kind: boardReadyKind(isDraft, hasLabel, readMode(), manual, approved, changesRequested, awaitingOwner), key: k.key, label: k.label, pr: n, repo: k.repo, prTitle: k.prTitle });
+      const kind = boardReadyKind(isDraft, hasLabel, readMode(), manual, approved, changesRequested, awaitingOwner);
+      // The owner step's reap status outlives this tick's awaiting-owner verdict.
+      const shown = kind === "awaiting_owner" && isReaped(ownerState, n) ? "env_reaped" : kind;
+      emitStatus({ kind: shown, key: k.key, label: k.label, pr: n, repo: k.repo, prTitle: k.prTitle });
     },
     // Where the row sits, reported separately from its status so a queued PR
     // stays in the merge pane while its status walks through a CI fix or a
@@ -2119,8 +2124,9 @@ export function startWatcher(config: WatcherConfig): () => void {
       emitStatus({ kind: "queue_held", key: k.key, label: k.label, pr: n, repo: k.repo, prTitle: k.prTitle, waitingOn: [holder], waitNote: config.prReview?.holderNote?.(holder) });
     },
     addLabel: (n: number, label: string) => config.ready!.addLabel(n, label),
+    // The owner step tracks home-repo PRs only; an extra-repo PR can share a number.
     awaitingOwner: config.ownerConfirm
-      ? (n, labels) => hasOwnerPing(ownerState, n) && !labels.includes(OWNER_CONFIRM_LABEL)
+      ? (n, labels) => !prRepoByNumber.has(n) && hasOwnerPing(ownerState, n) && !labels.includes(OWNER_CONFIRM_LABEL)
       : undefined,
     mode: readMode,
     now: () => Date.now(),
@@ -2193,6 +2199,7 @@ export function startWatcher(config: WatcherConfig): () => void {
       const { key, label } = prRowKey({ branch, pr: n });
       emitStatus({ kind, key, label, title: titleFromBranch(branch), pr: n });
     },
+    save: () => saveOwnerConfirmState(ownerState),
     now: Date.now,
     log: ownerLog,
   };
@@ -2439,7 +2446,7 @@ export function startWatcher(config: WatcherConfig): () => void {
       if (previewDeps) await previewOnce(previewState, previewDeps);
       if (ownerDeps) {
         try {
-          await ownerConfirmOnce(ownerState, ownerDeps);
+          if (await ownerConfirmOnce(ownerState, ownerDeps, { exemptOpen: ownerRollout })) ownerRollout = false;
         } catch (err) {
           console.error(`[owner-confirm] step failed: ${err}`);
         }

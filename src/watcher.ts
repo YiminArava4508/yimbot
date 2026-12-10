@@ -194,7 +194,7 @@ export function reviewNoticeBody(people: string[]): string | null {
 }
 
 export type ReviewNoticeDeps = {
-  comment: (issueId: string, body: string) => Promise<void>;
+  comment: (issueId: string, body: string) => Promise<unknown>;
   log: (msg: string) => void;
 };
 

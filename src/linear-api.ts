@@ -924,17 +924,23 @@ export async function createComment(
   issueId: string,
   body: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<void> {
-  type CreateData = { commentCreate: { success: boolean } };
+  parentId?: string,
+): Promise<string> {
+  type CreateData = { commentCreate: { success: boolean; comment: { id: string } | null } };
+  const variables: Record<string, unknown> = { issueId, body };
+  if (parentId) variables.parentId = parentId;
   const data = await gql<CreateData>(
     apiKey,
-    `mutation CreateComment($issueId: String!, $body: String!) {
-      commentCreate(input: { issueId: $issueId, body: $body }) { success }
+    `mutation CreateComment($issueId: String!, $body: String!, $parentId: String) {
+      commentCreate(input: { issueId: $issueId, body: $body, parentId: $parentId }) { success comment { id } }
     }`,
-    { issueId, body },
+    variables,
     fetchImpl,
   );
-  if (!data.commentCreate.success) throw new Error(`commentCreate failed for ${issueId}`);
+  if (!data.commentCreate.success || !data.commentCreate.comment) {
+    throw new Error(`commentCreate failed for ${issueId}`);
+  }
+  return data.commentCreate.comment.id;
 }
 
 // Everything a session needs to read a ticket: what get-ticket.sh prints.
@@ -1050,6 +1056,88 @@ export async function fetchMarkedCommentBody(
   );
   const found = data.issue.comments.nodes.find((c) => c.body.includes(marker));
   return found ? found.body : "";
+}
+
+export type OwnerReply = { id: string; userId: string; body: string; createdAt: number };
+export type OwnerPing = {
+  id: string;
+  sha: string;
+  createdAt: number;
+  thumbsUpBy: string[];
+  replies: OwnerReply[];
+};
+export type OwnerThread = {
+  issueId: string;
+  owner: { id: string; displayName: string };
+  pings: OwnerPing[];
+};
+
+export function ownerPingMarker(pr: number, sha: string): string {
+  return `<!-- yimbot:owner-confirm:${pr}:${sha} -->`;
+}
+
+export async function fetchOwnerThread(
+  apiKey: string,
+  identifier: string,
+  pr: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<OwnerThread> {
+  type Person = { id: string; displayName: string };
+  type Data = {
+    viewer: Person;
+    issue: {
+      id: string;
+      creator: (Person & { active: boolean; app: boolean }) | null;
+      comments: {
+        nodes: {
+          id: string;
+          body: string;
+          createdAt: string;
+          reactions: { emoji: string; user: { id: string } | null }[];
+          children: { nodes: { id: string; body: string; createdAt: string; user: { id: string } | null }[] };
+        }[];
+      };
+    };
+  };
+  const data = await gql<Data>(
+    apiKey,
+    `query OwnerThread($id: String!) {
+      viewer { id displayName }
+      issue(id: $id) {
+        id
+        creator { id displayName active app }
+        comments(first: 100) {
+          nodes {
+            id body createdAt
+            reactions { emoji user { id } }
+            children { nodes { id body createdAt user { id } } }
+          }
+        }
+      }
+    }`,
+    { id: identifier },
+    fetchImpl,
+  );
+  const { creator } = data.issue;
+  const human = creator && creator.active === true && creator.app === false;
+  const owner = human ? { id: creator.id, displayName: creator.displayName } : data.viewer;
+  const markerRe = new RegExp(`yimbot:owner-confirm:${pr}:([0-9a-f]+)`);
+  const pings: OwnerPing[] = [];
+  for (const c of data.issue.comments.nodes) {
+    const sha = markerRe.exec(c.body)?.[1];
+    if (!sha) continue;
+    pings.push({
+      id: c.id,
+      sha,
+      createdAt: Date.parse(c.createdAt),
+      thumbsUpBy: c.reactions.filter((r) => r.emoji === "+1" && r.user).map((r) => r.user!.id),
+      replies: c.children.nodes
+        .filter((r) => r.user)
+        .map((r) => ({ id: r.id, userId: r.user!.id, body: r.body, createdAt: Date.parse(r.createdAt) })),
+    });
+  }
+  pings.sort((a, b) => a.createdAt - b.createdAt);
+  return { issueId: data.issue.id, owner, pings };
 }
 
 // Record "blocked is blocked by blocker". Linear stores this as the blocker

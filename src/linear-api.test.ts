@@ -14,6 +14,8 @@ import {
   fetchUsers,
   setIssueEstimate,
   fetchMarkedCommentBody,
+  fetchOwnerThread,
+  ownerPingMarker,
   fetchIssueFamily,
   uploadFile,
   fetchCycleBoard,
@@ -476,7 +478,7 @@ test("upsertMarkedComment creates when no marked comment exists", async () => {
     if (parsed.query.includes("comments")) {
       return { ok: true, json: async () => ({ data: { issue: { comments: { nodes: [{ id: "c1", body: "unrelated" }] } } } }) };
     }
-    return { ok: true, json: async () => ({ data: { commentCreate: { success: true } } }) };
+    return { ok: true, json: async () => ({ data: { commentCreate: { success: true, comment: { id: "c2" } } } }) };
   }) as unknown as typeof fetch;
   await upsertMarkedComment("key", "uuid-1", "MARK", "MARK new", f);
   assert.ok(calls.some((q) => q.includes("commentCreate")));
@@ -850,9 +852,92 @@ test("fetchTicket throws the missing-entity wording for an unknown identifier", 
 });
 
 test("createComment posts the body against the issue id", async () => {
-  const { fetchImpl, calls } = fakeSequence([{ commentCreate: { success: true } }]);
+  const { fetchImpl, calls } = fakeSequence([{ commentCreate: { success: true, comment: { id: "c-1" } } }]);
   await createComment("key", "uuid-1", "hello", fetchImpl);
   assert.deepEqual(calls[0].variables, { issueId: "uuid-1", body: "hello" });
+});
+
+test("createComment sends parentId and returns the comment id", async () => {
+  const { fetchImpl, calls } = fakeSequence([{ commentCreate: { success: true, comment: { id: "c-9" } } }]);
+  const id = await createComment("key", "uuid-1", "hello", fetchImpl, "root-1");
+  assert.equal(calls[0].variables.parentId, "root-1");
+  assert.equal(id, "c-9");
+});
+
+const viewer = { id: "v1", displayName: "vera" };
+
+function threadData(creator: unknown, nodes: unknown[] = []) {
+  return { viewer, issue: { id: "uuid-1", creator, comments: { nodes } } };
+}
+
+test("fetchOwnerThread resolves an active human creator as owner", async () => {
+  const { fetchImpl } = fakeSequence([
+    threadData({ id: "u1", displayName: "dana", active: true, app: false }),
+  ]);
+  const thread = await fetchOwnerThread("key", "ENG-1", 12, fetchImpl);
+  assert.equal(thread.owner.id, "u1");
+  assert.equal(thread.owner.displayName, "dana");
+  assert.equal(thread.issueId, "uuid-1");
+});
+
+test("fetchOwnerThread falls back to the viewer for a missing, inactive or app creator", async () => {
+  const creators = [
+    null,
+    { id: "u1", displayName: "dana", active: false, app: false },
+    { id: "u2", displayName: "bot", active: true, app: true },
+  ];
+  for (const creator of creators) {
+    const { fetchImpl } = fakeSequence([threadData(creator)]);
+    const thread = await fetchOwnerThread("key", "ENG-1", 12, fetchImpl);
+    assert.equal(thread.owner.id, viewer.id);
+  }
+});
+
+test("fetchOwnerThread keeps only this PR's pings, oldest first, with +1 reactors and replies", async () => {
+  const sha1 = "a".repeat(40);
+  const sha2 = "b".repeat(40);
+  const nodes = [
+    {
+      id: "c2",
+      body: `ping ${ownerPingMarker(12, sha2)}`,
+      createdAt: "2026-12-02T00:00:00.000Z",
+      reactions: [
+        { emoji: "+1", user: { id: "u1" } },
+        { emoji: "eyes", user: { id: "u2" } },
+      ],
+      children: { nodes: [] },
+    },
+    {
+      id: "c1",
+      body: `ping ${ownerPingMarker(12, sha1)}`,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      reactions: [],
+      children: {
+        nodes: [{ id: "r1", body: "looks off", createdAt: "2026-12-01T01:00:00.000Z", user: { id: "u1" } }],
+      },
+    },
+    {
+      id: "c3",
+      body: ownerPingMarker(13, sha1),
+      createdAt: "2026-12-01T00:00:00.000Z",
+      reactions: [],
+      children: { nodes: [] },
+    },
+    { id: "c4", body: "unrelated", createdAt: "2026-12-01T00:00:00.000Z", reactions: [], children: { nodes: [] } },
+  ];
+  const { fetchImpl } = fakeSequence([
+    threadData({ id: "u1", displayName: "dana", active: true, app: false }, nodes),
+  ]);
+  const thread = await fetchOwnerThread("key", "ENG-1", 12, fetchImpl);
+  assert.deepEqual(
+    thread.pings.map((p) => [p.id, p.sha]),
+    [["c1", sha1], ["c2", sha2]],
+  );
+  assert.deepEqual(thread.pings[1].thumbsUpBy, ["u1"]);
+  assert.deepEqual(thread.pings[0].replies, [
+    { id: "r1", userId: "u1", body: "looks off", createdAt: Date.parse("2026-12-01T01:00:00.000Z") },
+  ]);
+  assert.equal(thread.pings[0].createdAt, Date.parse("2026-12-01T00:00:00.000Z"));
 });
 
 test("moveIssueToStateByName resolves the team's state by name, case-insensitively", async () => {

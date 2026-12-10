@@ -966,7 +966,7 @@ export async function fetchTicket(
       parent: { identifier: string } | null;
       assignee: { name: string } | null;
       team: { id: string };
-      comments: { nodes: { body: string; createdAt: string; user: { name: string } | null }[] };
+      comments: { nodes: { body: string; createdAt: string; user: { name: string; displayName: string } | null }[] };
       inverseRelations: InverseRelationNodes;
     } | null;
   };
@@ -980,7 +980,7 @@ export async function fetchTicket(
         parent { identifier }
         assignee { name }
         team { id }
-        comments(first: 250) { nodes { body createdAt user { name } } }
+        comments(first: 250) { nodes { body createdAt user { name displayName } } }
         ${BLOCKERS_SELECTION}
       }
     }`,
@@ -992,7 +992,7 @@ export async function fetchTicket(
     throw new Error(`Entity not found: no issue for identifier "${identifier}"`);
   }
   const comments = issue.comments.nodes
-    .map((c) => ({ author: c.user?.name ?? null, createdAt: c.createdAt, body: c.body }))
+    .map((c) => ({ author: c.user?.name ?? null, authorHandle: c.user?.displayName ?? null, createdAt: c.createdAt, body: c.body }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return {
     id: issue.id,
@@ -1106,7 +1106,7 @@ export async function fetchOwnerThread(
       issue(id: $id) {
         id
         creator { id displayName active app }
-        comments(first: 100) {
+        comments(first: 250) {
           nodes {
             id body createdAt
             reactions { emoji user { id } }

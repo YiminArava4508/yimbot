@@ -816,7 +816,7 @@ test("fetchTicket maps the issue, its parent and its comments oldest first", asy
         team: { id: "team-1" },
         comments: {
           nodes: [
-            { body: "second", createdAt: "2026-09-02T00:00:00.000Z", user: { name: "B" } },
+            { body: "second", createdAt: "2026-09-02T00:00:00.000Z", user: { name: "B", displayName: "bee" } },
             { body: "first", createdAt: "2026-09-01T00:00:00.000Z", user: null },
           ],
         },
@@ -838,10 +838,10 @@ test("fetchTicket maps the issue, its parent and its comments oldest first", asy
   assert.equal(t.state, "Todo");
   assert.deepEqual(t.labels, ["api"]);
   assert.deepEqual(
-    t.comments.map((c) => [c.author, c.body]),
+    t.comments.map((c) => [c.author, c.authorHandle, c.body]),
     [
-      [null, "first"],
-      ["B", "second"],
+      [null, null, "first"],
+      ["B", "bee", "second"],
     ],
   );
 });
@@ -871,10 +871,11 @@ function threadData(creator: unknown, nodes: unknown[] = []) {
 }
 
 test("fetchOwnerThread resolves an active human creator as owner", async () => {
-  const { fetchImpl } = fakeSequence([
+  const { fetchImpl, calls } = fakeSequence([
     threadData({ id: "u1", displayName: "dana", active: true, app: false }),
   ]);
   const thread = await fetchOwnerThread("key", "ENG-1", 12, fetchImpl);
+  assert.match(calls[0].query, /comments\(first: 250\)/);
   assert.equal(thread.owner.id, "u1");
   assert.equal(thread.owner.displayName, "dana");
   assert.equal(thread.issueId, "uuid-1");

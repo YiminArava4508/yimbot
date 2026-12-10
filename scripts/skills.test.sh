@@ -69,6 +69,7 @@ has "$U" "<!-- yimbot:preview-walk:<sha> -->" "walk comment starts with the sha 
 has "$PICKUP" "gemini PRs open with --draft in both modes" "gemini PRs always open as drafts"
 has "$PICKUP" 'preview-slots.sh <pr>` exits 3' "pickup handles the not-gated exit"
 has "$PICKUP" 'run `gh pr ready <pr>`' "autonomous not-gated PRs are marked ready"
+has "$PICKUP" "unless UAT failed, move the ticket to Review" "UAT-failed PRs never skip the draft rule"
 has "$PICKUP" "do not move a gated ticket to Review" "gated tickets wait for the owner"
 
 has "$U" "wait-local-env.sh <absolute-worktree-path> 540" "wait exits before the tool timeout"

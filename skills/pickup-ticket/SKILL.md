@@ -149,10 +149,12 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
    - **Preview (gemini PRs).** Right after `gh pr create`,
      invoke the `ticket-uat` skill now (preview phase). Then check
      gating: `~/preview-slots.sh <pr>` exits 3 when the PR is not gated by owner
-     confirmation, so in `autonomous` mode run `gh pr ready <pr>` and move the
-     ticket to Review as below. Exit 0 means the PR is gated: leave it a
-     draft and do not move a gated ticket to Review. The daemon moves it when
-     the ticket's owner confirms the preview.
+     confirmation. Then, unless UAT failed, move the ticket to Review as
+     below in both modes, and only in `autonomous` mode also
+     run `gh pr ready <pr>`. Exit 0 means the PR is gated: leave it a draft and
+     do not move a gated ticket to Review. The daemon moves it when the
+     ticket's owner confirms the preview. Any other exit code: retry
+     `~/preview-slots.sh <pr>` once, then treat the PR as gated.
    - **If the change lands in another repo** (a terraform repo, say), branch
      there under the same name as this worktree's branch and open the PR from
      that checkout (`gh pr create` in that directory). The board links a PR to

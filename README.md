@@ -24,8 +24,9 @@ supervised mode, comments and changes-requested reviews from anyone outside
 `TRUSTED_REVIEWERS` (defaults to the Copilot reviewers) flag the PR and halt every
 fix session on it until you unflag it, the `ready-to-merge` label is never
 written, idle nudges are off, and sessions open PRs as drafts. Autonomous mode
-turns those on. Gemini PRs open as drafts in both modes, since owner
-confirmation (below) marks them ready.
+turns those on. Gemini PRs open as drafts in both modes; the gated ones
+wait for owner confirmation (below) to be marked ready, and the others are
+marked ready as before.
 
 **Master mode.** One machine can be the master: it runs self-improvement and,
 when `AUTO_MASTER_MERGE` is on, reviews open PRs on the yimbot repo and
@@ -174,7 +175,9 @@ flowchart TD
   `owner-confirmed` label, marks the PR ready, and moves the ticket to Review.
   Each reply is classified as approve, changes, or neither. Changes start a fix
   session (`addressing owner feedback`) that pushes and pings again; neither is
-  ignored. With no answer it reminds the owner after 24 hours. If the
+  ignored. With no answer it reminds the owner every 24 hours. In
+  supervised mode your `r` key can still queue an unconfirmed PR (its row shows
+  `awaiting owner`). If the
   environment is reaped while waiting (`env reaped, retrying`), it asks for a
   new slot after 24 hours, doubling each retry up to 7 days. The ready step
   holds `ready-to-merge` until the PR is confirmed. *(optional; settings:

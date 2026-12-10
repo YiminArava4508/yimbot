@@ -426,7 +426,7 @@ test("reminder after 24h, then every 24h; none once the owner has replied", asyn
   assert.deepEqual(acted(h), []);
 });
 
-test("no reminder while the preview label is off", async () => {
+test("a lost preview label starts the reap clock and posts no reminder", async () => {
   const h = harness();
   await pinged(h);
   h.pr.labels = [];
@@ -450,16 +450,34 @@ test("a lost preview label starts the retry clock and emits env_reaped once", as
   assert.deepEqual(acted(h), ["emit env_reaped"]);
 });
 
-test("no reminder while reaped", async () => {
+test("no reminder while reaped, even when one is due", async () => {
   const h = harness();
   await pinged(h);
+  h.advance(20 * HOUR);
   h.pr.labels = [];
   await h.tick();
   h.calls.length = 0;
   h.pr.labels = ["preview"];
-  h.advance(23 * HOUR);
+  h.advance(5 * HOUR);
   await h.tick();
   assert.deepEqual(acted(h), []);
+});
+
+test("the env live again on the same head clears the reap without a ping or update, and reminders resume", async () => {
+  const h = harness();
+  await pinged(h);
+  h.advance(20 * HOUR);
+  h.pr.labels = [];
+  await h.tick();
+  h.calls.length = 0;
+  h.advance(HOUR);
+  h.pr.labels = ["preview", "preview-live"];
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(h.state[String(N)].reap, null);
+  h.advance(3 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), [`reply c1: ${ownerReminderBody(N, "ana")}`]);
 });
 
 test("retry calls updateBranch at nextAt and backs off, even when it throws", async () => {

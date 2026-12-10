@@ -241,6 +241,11 @@ async function reapRetry(deps: OwnerConfirmDeps, t: PrTick, thread: OwnerThread)
     deps.log(`pinged ${thread.owner.displayName} again on ${entry.identifier} after PR #${t.n}'s env was rebuilt`);
     return;
   }
+  if (await envLive(deps, t.n, t.live, t.head)) {
+    entry.reap = null;
+    deps.log(`PR #${t.n}'s feature env is live again, resuming reminders`);
+    return;
+  }
   if (deps.now() < reap.nextAt) return;
   try {
     await deps.updateBranch(t.n);

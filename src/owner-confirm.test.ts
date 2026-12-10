@@ -4,6 +4,7 @@ import type { OwnerThread } from "./linear-api.ts";
 import {
   envUrl,
   hasOwnerPing,
+  holdsOwnerFix,
   OWNER_CONFIRM_LABEL,
   type OwnerConfirmDeps,
   ownerConfirmOnce,
@@ -96,6 +97,9 @@ function harness(o: Partial<Pr> = {}) {
     flagged: () => flagged,
     raiseFlag: (n, branch, reason, signalTs) => {
       calls.push(`flag ${n} ${branch} ${reason} ${signalTs}`);
+    },
+    clearFlag: (n, branch, reason) => {
+      calls.push(`unflag ${n} ${branch} ${reason}`);
     },
     spawnOwnerFix: (n, branch) => {
       calls.push(`spawn ${n} ${branch}`);
@@ -303,6 +307,7 @@ test("approve reply confirms, neither raises the flag", async () => {
   h.reply("owner", "good to go");
   await h.tick();
   assert.deepEqual(acted(h), [
+    `unflag ${N} ${BRANCH} owner-question`,
     "label owner-confirmed",
     "ready",
     "move ENG-123",
@@ -355,13 +360,15 @@ test("changes wait while another fix kind runs, then spawn once", async () => {
   h.reply("owner", "fix the button");
   h.setInFlight(["ci"]);
   await h.tick();
-  assert.deepEqual(acted(h), []);
+  assert.deepEqual(acted(h), [`unflag ${N} ${BRANCH} owner-question`]);
+  h.calls.length = 0;
   h.setInFlight([]);
   await h.tick();
   assert.deepEqual(acted(h), [`spawn ${N} ${BRANCH}`]);
   const entry = h.state[String(N)];
   assert.deepEqual(entry.pendingChanges, []);
   assert.equal(entry.fixHead, "aaa111");
+  h.setInFlight(["owner"]);
   await h.tick();
   assert.deepEqual(acted(h), [`spawn ${N} ${BRANCH}`]);
   assert.deepEqual(h.classified, ["fix the button"]);
@@ -375,7 +382,8 @@ test("a flagged PR holds the owner fix", async () => {
   h.setFlagged(true);
   await h.tick();
   await h.tick();
-  assert.deepEqual(acted(h), []);
+  assert.deepEqual(acted(h), [`unflag ${N} ${BRANCH} owner-question`]);
+  h.calls.length = 0;
   assert.equal(h.state[String(N)].pendingChanges.length, 1);
   h.setFlagged(false);
   await h.tick();
@@ -696,4 +704,101 @@ test("no new ping after an owner fix until the env runs the new head", async () 
   h.envDown.delete("bbb222");
   await h.tick();
   assert.deepEqual(acted(h), ["ping bbb222"]);
+});
+
+test("an approve then a change request in one batch queues the change and does not confirm", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("good to go", "approve");
+  h.verdicts.set("wait, the button is off", "changes");
+  h.reply("owner", "good to go");
+  h.advance(1);
+  h.reply("owner", "wait, the button is off");
+  h.setInFlight(["ci"]);
+  await h.tick();
+  assert.deepEqual(acted(h), [`unflag ${N} ${BRANCH} owner-question`]);
+  assert.equal(h.state[String(N)].pendingChanges.length, 1);
+  assert.equal(h.state[String(N)].confirmDone, false);
+});
+
+test("a change request then an approve in one batch confirms", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("the button is off", "changes");
+  h.verdicts.set("never mind, good to go", "approve");
+  h.reply("owner", "the button is off");
+  h.advance(1);
+  h.reply("owner", "never mind, good to go");
+  await h.tick();
+  assert.deepEqual(acted(h), [
+    `unflag ${N} ${BRANCH} owner-question`,
+    "label owner-confirmed",
+    "ready",
+    "move ENG-123",
+    CONFIRM_REPLY,
+  ]);
+});
+
+test("an approve before a failed classification waits for the replies after it", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("good to go", "approve");
+  h.reply("owner", "good to go");
+  h.advance(1);
+  h.reply("owner", "hmm one more thing");
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.deepEqual(h.state[String(N)].classified, []);
+  h.verdicts.set("hmm one more thing", "changes");
+  h.setInFlight(["ci"]);
+  await h.tick();
+  assert.deepEqual(acted(h), [`unflag ${N} ${BRANCH} owner-question`]);
+  assert.equal(h.state[String(N)].pendingChanges.length, 1);
+});
+
+test("a question raises the flag and a later answer clears it", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("what is this?", "neither");
+  h.reply("owner", "what is this?");
+  const askedAt = h.now();
+  await h.tick();
+  assert.deepEqual(acted(h), [`flag ${N} ${BRANCH} owner-question ${askedAt}`]);
+  h.calls.length = 0;
+  h.advance(HOUR);
+  h.verdicts.set("fix the button", "changes");
+  h.reply("owner", "fix the button");
+  h.setInFlight(["ci"]);
+  await h.tick();
+  assert.deepEqual(acted(h), [`unflag ${N} ${BRANCH} owner-question`]);
+});
+
+test("holdsOwnerFix: only a supervised flag for a reason other than an owner question", () => {
+  assert.equal(holdsOwnerFix("supervised", new Set(["human-comment"])), true);
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-question", "manual"])), true);
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-question"])), false);
+  assert.equal(holdsOwnerFix("supervised", new Set()), false);
+  assert.equal(holdsOwnerFix("autonomous", new Set(["human-comment"])), false);
+});
+
+test("an owner fix that ends without a push flags the PR, and a later push posts no ping", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("fix the button", "changes");
+  h.reply("owner", "fix the button");
+  await h.tick();
+  h.setInFlight(["owner"]);
+  await h.tick();
+  assert.equal(h.state[String(N)].fixHead, "aaa111");
+  h.calls.length = 0;
+  h.setInFlight([]);
+  h.advance(HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), [`flag ${N} ${BRANCH} owner-fix-no-push ${h.now()}`]);
+  assert.equal(h.state[String(N)].fixHead, null);
+  h.calls.length = 0;
+  h.pr.head = "bbb222";
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(acted(h), []);
 });

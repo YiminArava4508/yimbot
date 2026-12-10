@@ -82,7 +82,7 @@ import { freshQaState, loadQaState, type QaPhase, type QaUnit, saveQaState } fro
 import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape } from "./tracker-state.ts";
 import { qaOnce, type QaDeps } from "./qa.ts";
 import { freshPreviewState, type PreviewDeps, previewOnce } from "./preview.ts";
-import { hasOwnerPing, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, ownerConfirmOnce } from "./owner-confirm.ts";
+import { hasOwnerPing, holdsOwnerFix, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, ownerConfirmOnce } from "./owner-confirm.ts";
 import { loadOwnerConfirmState, saveOwnerConfirmState } from "./owner-confirm-state.ts";
 import { buildOwnerReplyPrompt, parseOwnerReplyVerdict } from "./owner-reply.ts";
 import { runHeadless, withoutApiKey } from "./headless.ts";
@@ -956,6 +956,7 @@ export type WatcherConfig = {
         | "inFlightFixKinds"
         | "flagged"
         | "raiseFlag"
+        | "clearFlag"
         | "spawnOwnerFix"
         | "emit"
         | "now"
@@ -2164,10 +2165,21 @@ export function startWatcher(config: WatcherConfig): () => void {
       if (pending && Date.now() - pending.at < prReviewDeps.pendingSpawnMaxMs) kinds.push(pending.kind);
       return kinds;
     },
-    flagged: (n, branch) => prReviewDeps.flagState(n, branch).flagged,
+    flagged: (n, branch) => {
+      attentionSnapshot ??= foldAttention(readEvents());
+      const reasons = attentionSnapshot.get(prRowKey({ branch, pr: n }).key)?.reasons ?? new Set<string>();
+      return holdsOwnerFix(readMode(), reasons);
+    },
     // Drops the tick's attention memo so `flagged` sees this raise right away.
     raiseFlag: (n, branch, reason, signalTs) => {
       prReviewDeps.raiseFlag(n, branch, reason, signalTs);
+      attentionSnapshot = null;
+    },
+    clearFlag: (n, branch, reason) => {
+      attentionSnapshot ??= foldAttention(readEvents());
+      const { key, label } = prRowKey({ branch, pr: n });
+      if (!attentionSnapshot.get(key)?.reasons.has(reason)) return;
+      emitEvent({ kind: "unflagged", key, label, reason });
       attentionSnapshot = null;
     },
     spawnOwnerFix: (n, branch) => {

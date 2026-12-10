@@ -17,6 +17,7 @@ import type { OpenPR, PrState } from "./gh.ts";
 import { type OwnerPing, type OwnerReply, type OwnerThread, ownerPingMarker } from "./linear-api.ts";
 import type { OwnerConfirmState, OwnerEntry } from "./owner-confirm-state.ts";
 import type { OwnerReplyVerdict } from "./owner-reply.ts";
+import type { Mode } from "./mode.ts";
 import type { FixKind } from "./pr-review.ts";
 
 export const OWNER_CONFIRM_LABEL = "owner-confirmed";
@@ -64,6 +65,16 @@ export function hasOwnerPing(state: OwnerConfirmState, pr: number): boolean {
   return (state[String(pr)]?.pingSha ?? null) !== null;
 }
 
+const OWNER_QUESTION = "owner-question";
+
+// Like the review step, only a supervised flag holds fix work, and the flag this
+// step raises for an owner question never holds the owner's own fix.
+export function holdsOwnerFix(mode: Mode, reasons: ReadonlySet<string>): boolean {
+  if (mode !== "supervised") return false;
+  for (const r of reasons) if (r !== OWNER_QUESTION) return true;
+  return false;
+}
+
 export type OwnerConfirmDeps = {
   listOpenPRs: () => Promise<OpenPR[]>;
   prState: (n: number) => Promise<PrState>;
@@ -82,6 +93,7 @@ export type OwnerConfirmDeps = {
   inFlightFixKinds: (n: number, branch: string) => FixKind[];
   flagged: (n: number, branch: string) => boolean;
   raiseFlag: (n: number, branch: string, reason: string, signalTs: number) => void;
+  clearFlag: (n: number, branch: string, reason: string) => void;
   spawnOwnerFix: (n: number, branch: string) => void;
   emit: (n: number, branch: string, kind: "env_reaped") => void;
   previewLabel: string;
@@ -189,7 +201,36 @@ async function firstPing(
   deps.log(`pinged ${thread.owner.displayName} on ${entry.identifier} to check PR #${n}'s feature env`);
 }
 
-// Returns true when the owner confirmed on the newest ping.
+type ReadReply = { reply: OwnerReply; verdict: OwnerReplyVerdict };
+
+// Classifies fresh owner replies oldest first, stopping at the first failure.
+// An approve read before a failure is dropped with everything after it, since
+// a later reply the classifier has not read yet may take it back.
+async function classifyFresh(deps: OwnerConfirmDeps, t: PrTick, ping: OwnerPing, ownerId: string): Promise<ReadReply[]> {
+  const fresh = ownerReplies(ping, ownerId)
+    .filter((r) => !t.entry.classified.includes(r.id))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  const read: ReadReply[] = [];
+  for (const reply of fresh) {
+    const verdict = await deps.classify(reply.body);
+    if (verdict === null) {
+      deps.log(`classifying an owner reply on PR #${t.n} failed, retrying next tick`);
+      const approve = read.findIndex((r) => r.verdict === "approve");
+      return approve === -1 ? read : read.slice(0, approve);
+    }
+    read.push({ reply, verdict });
+  }
+  return read;
+}
+
+function lastIndexWhere(read: ReadReply[], match: (r: ReadReply) => boolean): number {
+  for (let i = read.length - 1; i >= 0; i--) if (match(read[i])) return i;
+  return -1;
+}
+
+// Returns true when the owner confirmed on the newest ping. The newest approve
+// or changes reply decides; a newer question raises the flag, a newer answer
+// clears it.
 async function readResponse(
   deps: OwnerConfirmDeps,
   t: PrTick,
@@ -197,21 +238,27 @@ async function readResponse(
   ownerId: string,
 ): Promise<boolean> {
   if (ping.thumbsUpBy.includes(ownerId)) return true;
-  const fresh = ownerReplies(ping, ownerId)
-    .filter((r) => !t.entry.classified.includes(r.id))
-    .sort((a, b) => a.createdAt - b.createdAt);
-  for (const reply of fresh) {
-    const verdict = await deps.classify(reply.body);
-    if (verdict === null) {
-      deps.log(`classifying an owner reply on PR #${t.n} failed, retrying next tick`);
-      return false;
-    }
-    t.entry.classified.push(reply.id);
-    if (verdict === "approve") return true;
-    if (verdict === "changes") t.entry.pendingChanges.push(reply.id);
-    else deps.raiseFlag(t.n, t.branch, "owner-question", reply.createdAt);
-  }
+  const read = await classifyFresh(deps, t, ping, ownerId);
+  for (const r of read) t.entry.classified.push(r.reply.id);
+  const decisive = lastIndexWhere(read, (r) => r.verdict !== "neither");
+  const question = lastIndexWhere(read, (r) => r.verdict === "neither");
+  if (question > decisive) deps.raiseFlag(t.n, t.branch, OWNER_QUESTION, read[question].reply.createdAt);
+  if (decisive === -1) return false;
+  if (decisive > question) deps.clearFlag(t.n, t.branch, OWNER_QUESTION);
+  if (read[decisive].verdict === "approve") return true;
+  for (const r of read) if (r.verdict === "changes") t.entry.pendingChanges.push(r.reply.id);
   return false;
+}
+
+// An owner fix session that ended without moving the head leaves nothing to
+// ping about, so a person follows up instead.
+function ownerFixWithoutPush(deps: OwnerConfirmDeps, t: PrTick): void {
+  const { entry } = t;
+  if (entry.fixHead === null || t.head !== entry.fixHead) return;
+  if (deps.inFlightFixKinds(t.n, t.branch).length > 0) return;
+  entry.fixHead = null;
+  deps.raiseFlag(t.n, t.branch, "owner-fix-no-push", deps.now());
+  deps.log(`PR #${t.n}'s owner fix session ended without a push, flagged it`);
 }
 
 function ownerFix(deps: OwnerConfirmDeps, t: PrTick): void {
@@ -322,6 +369,7 @@ async function stepPr(state: OwnerConfirmState, deps: OwnerConfirmDeps, pr: Open
     await finishConfirm(deps, n, existing, live, thread);
     return;
   }
+  ownerFixWithoutPush(deps, t);
   ownerFix(deps, t);
   await reapRetry(deps, t, thread);
   await nextPingOrRemind(deps, t, thread, ping);

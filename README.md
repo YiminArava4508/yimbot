@@ -740,9 +740,14 @@ runs `~/reject-ticket.sh <TICKET> <planned-points> <reason | ->`. When the
 planned size is 2 or more steps above the human estimate (scale 1, 2, 3, 5, 8,
 13, 21), it comments the reason, adds the `rejected` label (`REJECT_LABEL`
 overrides the name), moves the ticket back to Todo (`TODO_STATE_NAME`) and
-stops. The daemon skips labelled tickets when claiming and when launching In
-Progress sessions. To retry, re-estimate the ticket and remove the label; end
-the old session first if its worktree is still up.
+stops. When it runs inside a ticket session, it then tears that session and
+its worktree down (`end-session.sh`, after a short delay so the session can
+print its last line). No code was written, so nothing is lost, and the idle
+nudge doesn't keep waking a session that has nothing to do. The daemon skips
+labelled tickets when claiming and when launching In Progress sessions. To
+retry, re-estimate the ticket or remove the label; the next claim starts a
+fresh session. The skill sizes by distinct changes and risk, not raw LOC, so
+a mechanical sweep (a flag removal across many files) isn't rejected for volume.
 
 ### Running a second instance
 

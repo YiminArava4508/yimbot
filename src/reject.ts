@@ -41,3 +41,12 @@ export async function rejectTicket(
   await deps.moveToTodo(t.identifier);
   return { ...result, rejected: true };
 }
+
+// The tmux session to tear down after a rejection, or null to leave it. Only a
+// ticket session (eng-<n>-… / sc-<n>-…) is ever ended: run by hand from any
+// other session (the daemon's, a person's shell), the script must not kill it.
+export function rejectTeardownTarget(sessionName: string | null | undefined): string | null {
+  const name = sessionName?.trim();
+  if (!name) return null;
+  return /^(eng|sc)-\d+(-|$)/i.test(name) ? name : null;
+}

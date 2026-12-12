@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseRejectLabel, rejectTicket, shouldReject, type RejectDeps } from "./reject.ts";
+import { parseRejectLabel, rejectTeardownTarget, rejectTicket, shouldReject, type RejectDeps } from "./reject.ts";
 
 test("shouldReject fires when planned is two or more steps above the estimate", () => {
   assert.equal(shouldReject(2, 5), true);
@@ -64,4 +64,17 @@ test("rejectTicket writes nothing when planned is within tolerance", async () =>
   const result = await rejectTicket(deps, "reject", "ENG-1", 3, "close enough");
   assert.deepEqual(result, { rejected: false, identifier: "ENG-1", estimate: 2 });
   assert.deepEqual(calls, []);
+});
+
+test("rejectTeardownTarget only ends ticket sessions", () => {
+  assert.equal(rejectTeardownTarget("eng-4435-remove-investment-sales-deal-consolidatio"), "eng-4435-remove-investment-sales-deal-consolidatio");
+  assert.equal(rejectTeardownTarget("sc-12-thing"), "sc-12-thing");
+  assert.equal(rejectTeardownTarget("ENG-7"), "ENG-7");
+  assert.equal(rejectTeardownTarget(" eng-7-x\n"), "eng-7-x");
+  assert.equal(rejectTeardownTarget("yimbot"), null);
+  assert.equal(rejectTeardownTarget("pr-8483-fix"), null);
+  assert.equal(rejectTeardownTarget("engineering-notes"), null);
+  assert.equal(rejectTeardownTarget(""), null);
+  assert.equal(rejectTeardownTarget(null), null);
+  assert.equal(rejectTeardownTarget(undefined), null);
 });

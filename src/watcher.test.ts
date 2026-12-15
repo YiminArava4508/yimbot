@@ -850,6 +850,7 @@ function sweepDeps(over: Partial<SpikeSweepDeps> = {}) {
   const rows: string[] = [];
   const deps: SpikeSweepDeps = {
     isCodeless: async () => true,
+    hasFindings: async () => true,
     upsertComment: async (id, body) => void calls.push(`comment ${id} ${body}`),
     moveToDone: async (identifier) => void calls.push(`move ${identifier}`),
     markRow: (identifier, kind) => void rows.push(`${identifier} ${kind}`),
@@ -883,6 +884,28 @@ test("closeCodelessSpikes pings the creator, then moves the ticket to Done", asy
   assert.deepEqual([...handled], ["i-1"]);
   assert.match(calls[0], /^comment i-1 .*@sam /s);
   assert.equal(calls[1], "move ENG-7");
+});
+
+test("closeCodelessSpikes leaves a codeless ticket with no findings in review, untouched", async () => {
+  const { calls, rows, deps } = sweepDeps({ hasFindings: async () => false });
+  const handled = await closeCodelessSpikes([stateIssue("i-1", "ENG-7", "sam")], freshSpikeSweepState(), deps);
+  assert.deepEqual([...handled], []);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(rows, []);
+});
+
+test("closeCodelessSpikes does not look for findings on tickets with code", async () => {
+  let lookups = 0;
+  const { deps } = sweepDeps({ isCodeless: async () => false, hasFindings: async () => { lookups++; return true; } });
+  await closeCodelessSpikes([stateIssue("i-1", "ENG-7", "sam")], freshSpikeSweepState(), deps);
+  assert.equal(lookups, 0);
+});
+
+test("closeCodelessSpikes retries next sweep when the findings lookup fails", async () => {
+  const { calls, deps } = sweepDeps({ hasFindings: async () => { throw new Error("rate limited"); } });
+  const handled = await closeCodelessSpikes([stateIssue("i-1", "ENG-7", "sam")], freshSpikeSweepState(), deps);
+  assert.deepEqual([...handled], ["i-1"]);
+  assert.deepEqual(calls, []);
 });
 
 test("closeCodelessSpikes leaves tickets with code alone", async () => {

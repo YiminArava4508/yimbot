@@ -886,6 +886,24 @@ export async function addIssueLabel(
   if (!added.issueAddLabel.success) throw new Error(`issueAddLabel failed for ${issueId}`);
 }
 
+export async function fetchCommentBodiesBy(
+  apiKey: string,
+  issueId: string,
+  userId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string[]> {
+  type Data = { issue: { comments: { nodes: { body: string; user: { id: string } | null }[] } } };
+  const data = await gql<Data>(
+    apiKey,
+    `query IssueCommentAuthors($id: String!) {
+      issue(id: $id) { comments(first: 100) { nodes { body user { id } } } }
+    }`,
+    { id: issueId },
+    fetchImpl,
+  );
+  return data.issue.comments.nodes.filter((c) => c.user?.id === userId).map((c) => c.body);
+}
+
 export async function upsertMarkedComment(
   apiKey: string,
   issueId: string,

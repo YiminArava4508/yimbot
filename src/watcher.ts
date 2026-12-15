@@ -64,6 +64,7 @@ import {
   moveIssueToStateByName,
   type StateIssue,
   upsertMarkedComment,
+  fetchCommentBodiesBy,
   type TicketState,
 } from "./linear-api.ts";
 import { advanceOnce, type AdvanceDeps, freshAdvanceState } from "./pr-advance.ts";
@@ -253,6 +254,8 @@ export async function isCodelessSpike(identifier: string, deps: CodelessSpikeDep
 
 export type SpikeSweepDeps = {
   isCodeless: (identifier: string) => Promise<boolean>;
+  // True once the spike session has posted its findings on the ticket.
+  hasFindings: (issueId: string) => Promise<boolean>;
   // Idempotent: edits the SPIKE_DONE_MARKER comment in place when it exists.
   upsertComment: (issueId: string, body: string) => Promise<void>;
   moveToDone: (identifier: string) => Promise<void>;
@@ -286,6 +289,13 @@ export async function closeCodelessSpikes(
       continue;
     }
     if (!(await deps.isCodeless(issue.identifier))) continue;
+    try {
+      if (!(await deps.hasFindings(issue.id))) continue;
+    } catch (err) {
+      deps.log(`findings lookup failed on ${issue.identifier}, retrying next heartbeat: ${err}`);
+      handled.add(issue.id);
+      continue;
+    }
     handled.add(issue.id);
     deps.markRow(issue.identifier, "spike_awaiting_approval");
     try {
@@ -1795,6 +1805,10 @@ export function startWatcher(config: WatcherConfig): () => void {
     return {
       isCodeless: (identifier) =>
         isCodelessSpike(identifier, { worktreeDirs: listWorktreeDirs, worktreesDir, prBranches, hasNoCode: worktreeHasNoCode }),
+      hasFindings: async (id) => {
+        const bodies = await fetchCommentBodiesBy(config.apiKey, id, config.spikeReviewContext.viewerId);
+        return bodies.some((b) => !b.includes(SPIKE_DONE_MARKER));
+      },
       upsertComment: (id, body) => upsertMarkedComment(config.apiKey, id, SPIKE_DONE_MARKER, body),
       moveToDone: async (identifier) => {
         await moveIssueToStateByName(config.apiKey, identifier, config.doneStateName);

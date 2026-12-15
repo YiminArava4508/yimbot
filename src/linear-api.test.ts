@@ -32,6 +32,7 @@ import {
   moveIssueToStateByName,
   resolveContext,
   upsertMarkedComment,
+  fetchCommentBodiesBy,
 } from "./linear-api.ts";
 import { parseLabelFilter } from "./labels.ts";
 
@@ -459,6 +460,23 @@ test("upsertMarkedComment updates when a marked comment exists", async () => {
   await upsertMarkedComment("key", "uuid-1", "MARK", "MARK new", f);
   assert.ok(calls.some((c) => String(c.query).includes("commentUpdate")));
   assert.ok(!calls.some((c) => String(c.query).includes("commentCreate")));
+});
+
+test("fetchCommentBodiesBy returns only the bodies written by that user", async () => {
+  const f = fakeFetch({
+    data: {
+      issue: {
+        comments: {
+          nodes: [
+            { body: "findings", user: { id: "me" } },
+            { body: "bot estimate", user: null },
+            { body: "someone else", user: { id: "other" } },
+          ],
+        },
+      },
+    },
+  });
+  assert.deepEqual(await fetchCommentBodiesBy("key", "id", "me", f), ["findings"]);
 });
 
 test("fetchMarkedCommentBody returns the marked comment body or empty string", async () => {

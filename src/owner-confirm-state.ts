@@ -18,6 +18,8 @@ export type OwnerEntry = {
   confirmDone: boolean;
   // Open when the step first ran: never pinged and never gated.
   exempt?: boolean;
+  // The owner's approving reply was read; only the confirm steps remain.
+  approved?: boolean;
   // Consecutive ticks the PR was missing from the open list.
   missedTicks?: number;
 };
@@ -80,6 +82,7 @@ function parseEntry(value: unknown): OwnerEntry | null {
   if (!isStringArray(value.classified) || !isStringArray(value.pendingChanges)) return null;
   if (typeof value.confirmDone !== "boolean") return null;
   if (value.exempt !== undefined && typeof value.exempt !== "boolean") return null;
+  if (value.approved !== undefined && typeof value.approved !== "boolean") return null;
   if (value.missedTicks !== undefined && !isNumber(value.missedTicks)) return null;
   const liveSince = parseLiveSince(value.liveSince);
   const reap = parseReap(value.reap);
@@ -96,6 +99,7 @@ function parseEntry(value: unknown): OwnerEntry | null {
     confirmDone: value.confirmDone,
   };
   if (value.exempt !== undefined) entry.exempt = value.exempt;
+  if (value.approved !== undefined) entry.approved = value.approved;
   if (value.missedTicks !== undefined) entry.missedTicks = value.missedTicks;
   return entry;
 }

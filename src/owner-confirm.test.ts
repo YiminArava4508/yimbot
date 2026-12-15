@@ -10,10 +10,10 @@ import {
   OWNER_CONFIRM_LABEL,
   type OwnerConfirmDeps,
   ownerConfirmOnce,
-  runOwnerConfirm,
   ownerPingBody,
   ownerReminderBody,
   ownerReminderHours,
+  runOwnerConfirm,
   previewWalkMarker,
   reapDelayMs,
   WALK_SETTLE_MS,
@@ -82,6 +82,7 @@ function harness(o: Partial<Pr> = {}) {
       return verdicts.has(reply) ? verdicts.get(reply)! : null;
     },
     addLabel: async (n, label) => {
+      if (fail.has("label")) throw new Error("github down");
       calls.push(`label ${label}`);
       open.get(n)!.labels.push(label);
     },
@@ -593,18 +594,21 @@ test("a live new head after a reap posts a fresh ping and clears the clock", asy
   assert.deepEqual(acted(h), ["ping bbb222"]);
 });
 
-test("an approve reply whose confirm fails is read again and retried next tick", async () => {
+test("an approve reply whose confirm keeps failing is classified once and retried", async () => {
   const h = harness();
   await pinged(h);
   h.reply("owner", "looks good");
   h.verdicts.set("looks good", "approve");
-  h.fail.add("move");
+  h.fail.add("label");
+  await h.tick();
   await h.tick();
   assert.equal(h.state[String(N)].confirmDone, false);
-  h.fail.delete("move");
+  h.verdicts.set("looks good", "neither");
+  h.fail.delete("label");
   await h.tick();
   assert.equal(h.state[String(N)].confirmDone, true);
   assert.ok(acted(h).includes("move ENG-123"));
+  assert.deepEqual(h.classified, ["looks good"]);
 });
 
 test("confirm runs label, ready, move, reply in order and only once", async () => {
@@ -859,6 +863,7 @@ test("PRs open at rollout are exempt: never pinged and never gated", async () =>
   const h = harness({ walked: ["aaa111"] });
   assert.equal(await ownerConfirmOnce(h.state, h.deps, { exemptOpen: true }), true);
   assert.equal(h.state[String(N)].exempt, true);
+  assert.equal(h.saves(), 0);
   assert.equal(hasOwnerPing(h.state, N), false);
   h.advance(48 * HOUR);
   await h.tick();

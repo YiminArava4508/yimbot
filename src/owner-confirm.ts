@@ -270,18 +270,19 @@ async function readResponse(
   ping: OwnerPing,
   ownerId: string,
 ): Promise<boolean> {
-  if (ping.thumbsUpBy.includes(ownerId)) return true;
+  if (ping.thumbsUpBy.includes(ownerId) || t.entry.approved) return true;
   const read = await classifyFresh(deps, t, ping, ownerId);
+  for (const r of read) t.entry.classified.push(r.reply.id);
   const decisive = lastIndexWhere(read, (r) => r.verdict !== "neither");
-  // The approving reply stays unclassified until the confirm lands, so a failed
-  // confirm is retried next tick instead of losing the approval.
-  const approving = decisive !== -1 && read[decisive].verdict === "approve" ? read[decisive].reply.id : null;
-  for (const r of read) if (r.reply.id !== approving) t.entry.classified.push(r.reply.id);
   const question = lastIndexWhere(read, (r) => r.verdict === "neither");
   if (question > decisive) deps.raiseFlag(t.n, t.branch, OWNER_QUESTION, read[question].reply.createdAt);
   if (decisive === -1) return false;
   if (decisive > question) deps.clearFlag(t.n, t.branch, OWNER_QUESTION);
-  if (read[decisive].verdict === "approve") return true;
+  if (read[decisive].verdict === "approve") {
+    // Remembered so a confirm that fails is retried, not re-classified.
+    t.entry.approved = true;
+    return true;
+  }
   for (const r of read) if (r.verdict === "changes") t.entry.pendingChanges.push(r.reply.id);
   return false;
 }
@@ -441,7 +442,6 @@ export async function ownerConfirmOnce(
     if (opts.exemptOpen && !state[String(pr.number)]) {
       state[String(pr.number)] = { ...newEntry(key), exempt: true };
       exempted += 1;
-      deps.save?.();
     }
     if (state[String(pr.number)]?.exempt) continue;
     try {

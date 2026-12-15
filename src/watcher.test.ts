@@ -892,6 +892,8 @@ test("isFindingsComment ignores yimbot's own review notice and marked comments",
   assert.equal(isFindingsComment("this ticket moved to review."), false);
   assert.equal(isFindingsComment(spikeDoneBody("sam")), false);
   assert.equal(isFindingsComment("<!-- yimbot:qa -->\nhow to test"), false);
+  assert.equal(isFindingsComment("<!-- yimbot-ac-tracker -->\n- [ ] criterion"), false);
+  assert.equal(isFindingsComment("<!-- yimbot-dependency-scan -->\nno blockers"), false);
   assert.equal(isFindingsComment("The answer is X.\n\nNext steps: write a follow-up ticket."), true);
 });
 

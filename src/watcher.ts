@@ -222,6 +222,13 @@ export function spikeDoneBody(creator: string | null): string {
   return `${SPIKE_DONE_MARKER}\n${creator ? `@${creator} ${text}` : text}`;
 }
 
+// A viewer-authored comment counts as spike findings unless yimbot wrote it
+// (any <!-- yimbot: marker, or the plain review notice).
+export function isFindingsComment(body: string): boolean {
+  if (body.includes("<!-- yimbot:")) return false;
+  return !body.trim().endsWith("this ticket moved to review.");
+}
+
 export type CodelessSpikeDeps = {
   // Dir names under worktreesDir, across every repo's worktrees.
   worktreeDirs: () => string[];
@@ -292,7 +299,7 @@ export async function closeCodelessSpikes(
     try {
       if (!(await deps.hasFindings(issue.id))) continue;
     } catch (err) {
-      deps.log(`findings lookup failed on ${issue.identifier}, retrying next heartbeat: ${err}`);
+      deps.log(`findings lookup failed on ${issue.identifier}, leaving it for the next heartbeat: ${err}`);
       handled.add(issue.id);
       continue;
     }
@@ -1807,7 +1814,7 @@ export function startWatcher(config: WatcherConfig): () => void {
         isCodelessSpike(identifier, { worktreeDirs: listWorktreeDirs, worktreesDir, prBranches, hasNoCode: worktreeHasNoCode }),
       hasFindings: async (id) => {
         const bodies = await fetchCommentBodiesBy(config.apiKey, id, config.spikeReviewContext.viewerId);
-        return bodies.some((b) => !b.includes(SPIKE_DONE_MARKER));
+        return bodies.some(isFindingsComment);
       },
       upsertComment: (id, body) => upsertMarkedComment(config.apiKey, id, SPIKE_DONE_MARKER, body),
       moveToDone: async (identifier) => {

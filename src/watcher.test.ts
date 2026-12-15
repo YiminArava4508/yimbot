@@ -59,6 +59,7 @@ import {
   spikeDoneBody,
   SPIKE_DONE_MARKER,
   closeCodelessSpikes,
+  isFindingsComment,
   freshSpikeSweepState,
   type SpikeSweepDeps,
   worktreeKeysUnder,
@@ -884,6 +885,14 @@ test("closeCodelessSpikes pings the creator, then moves the ticket to Done", asy
   assert.deepEqual([...handled], ["i-1"]);
   assert.match(calls[0], /^comment i-1 .*@sam /s);
   assert.equal(calls[1], "move ENG-7");
+});
+
+test("isFindingsComment ignores yimbot's own review notice and marked comments", () => {
+  assert.equal(isFindingsComment(reviewNoticeBody(["sam"]) as string), false);
+  assert.equal(isFindingsComment("this ticket moved to review."), false);
+  assert.equal(isFindingsComment(spikeDoneBody("sam")), false);
+  assert.equal(isFindingsComment("<!-- yimbot:qa -->\nhow to test"), false);
+  assert.equal(isFindingsComment("The answer is X.\n\nNext steps: write a follow-up ticket."), true);
 });
 
 test("closeCodelessSpikes leaves a codeless ticket with no findings in review, untouched", async () => {

@@ -18,6 +18,8 @@ export type OwnerEntry = {
   confirmDone: boolean;
   // Open when the step first ran: never pinged and never gated.
   exempt?: boolean;
+  // Consecutive ticks the PR was missing from the open list.
+  missedTicks?: number;
 };
 
 export type OwnerConfirmState = Record<string, OwnerEntry>;
@@ -78,6 +80,7 @@ function parseEntry(value: unknown): OwnerEntry | null {
   if (!isStringArray(value.classified) || !isStringArray(value.pendingChanges)) return null;
   if (typeof value.confirmDone !== "boolean") return null;
   if (value.exempt !== undefined && typeof value.exempt !== "boolean") return null;
+  if (value.missedTicks !== undefined && !isNumber(value.missedTicks)) return null;
   const liveSince = parseLiveSince(value.liveSince);
   const reap = parseReap(value.reap);
   if (liveSince === undefined || reap === undefined) return null;
@@ -93,6 +96,7 @@ function parseEntry(value: unknown): OwnerEntry | null {
     confirmDone: value.confirmDone,
   };
   if (value.exempt !== undefined) entry.exempt = value.exempt;
+  if (value.missedTicks !== undefined) entry.missedTicks = value.missedTicks;
   return entry;
 }
 

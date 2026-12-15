@@ -83,7 +83,7 @@ import { freshQaState, loadQaState, type QaPhase, type QaUnit, saveQaState } fro
 import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape } from "./tracker-state.ts";
 import { qaOnce, type QaDeps } from "./qa.ts";
 import { freshPreviewState, type PreviewDeps, previewOnce } from "./preview.ts";
-import { hasOwnerPing, holdsOwnerFix, isReaped, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, ownerConfirmOnce } from "./owner-confirm.ts";
+import { hasOwnerPing, holdsOwnerFix, isReaped, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, runOwnerConfirm } from "./owner-confirm.ts";
 import { loadOwnerConfirmState, ownerConfirmStatePath, saveOwnerConfirmState } from "./owner-confirm-state.ts";
 import { buildOwnerReplyPrompt, parseOwnerReplyVerdict } from "./owner-reply.ts";
 import { runHeadless, withoutApiKey } from "./headless.ts";
@@ -2466,12 +2466,7 @@ export function startWatcher(config: WatcherConfig): () => void {
       if (readyDeps) await readyOnce(readyState, readyDeps);
       if (previewDeps) await previewOnce(previewState, previewDeps);
       if (ownerDeps) {
-        try {
-          if (await ownerConfirmOnce(ownerState, ownerDeps, { exemptOpen: ownerRollout })) ownerRollout = false;
-        } catch (err) {
-          console.error(`[owner-confirm] step failed: ${err}`);
-        }
-        saveOwnerConfirmState(ownerState);
+        ownerRollout = await runOwnerConfirm(ownerState, ownerDeps, ownerRollout, () => saveOwnerConfirmState(ownerState));
       }
       // Refine runs right before claim so an estimate that lands this tick is
       // visible to the claim query on the next one, never mid-selection.

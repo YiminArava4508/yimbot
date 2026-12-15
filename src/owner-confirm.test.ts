@@ -10,6 +10,7 @@ import {
   OWNER_CONFIRM_LABEL,
   type OwnerConfirmDeps,
   ownerConfirmOnce,
+  runOwnerConfirm,
   ownerPingBody,
   ownerReminderBody,
   ownerReminderHours,
@@ -192,14 +193,44 @@ test("ownerReminderHours takes a positive number and falls back to 24", () => {
   assert.equal(ownerReminderHours("1.5"), 1.5);
 });
 
-test("drops entries for PRs no longer open", async () => {
+test("drops an entry once its PR has been missing from the list for three ticks", async () => {
   const h = harness();
   await pinged(h);
   assert.ok(hasOwnerPing(h.state, N));
   h.open.clear();
   await h.tick();
+  await h.tick();
+  assert.ok(hasOwnerPing(h.state, N));
+  await h.tick();
   assert.deepEqual(h.state, {});
   assert.equal(hasOwnerPing(h.state, N), false);
+});
+
+test("a PR that drops out of the list for a tick keeps its state and its miss count resets", async () => {
+  const h = harness();
+  await pinged(h);
+  const pr = h.pr;
+  h.open.clear();
+  await h.tick();
+  await h.tick();
+  h.open.set(N, pr);
+  await h.tick();
+  h.open.clear();
+  await h.tick();
+  await h.tick();
+  assert.ok(hasOwnerPing(h.state, N));
+});
+
+test("an exempt PR that drops out of the list for a tick stays exempt", async () => {
+  const h = harness({ walked: ["aaa111"] });
+  await ownerConfirmOnce(h.state, h.deps, { exemptOpen: true });
+  const pr = h.pr;
+  h.open.clear();
+  await h.tick();
+  h.open.set(N, pr);
+  await h.tick();
+  assert.equal(h.state[String(N)].exempt, true);
+  assert.deepEqual(acted(h), []);
 });
 
 test("a branch without a ticket is left alone", async () => {
@@ -562,6 +593,20 @@ test("a live new head after a reap posts a fresh ping and clears the clock", asy
   assert.deepEqual(acted(h), ["ping bbb222"]);
 });
 
+test("an approve reply whose confirm fails is read again and retried next tick", async () => {
+  const h = harness();
+  await pinged(h);
+  h.reply("owner", "looks good");
+  h.verdicts.set("looks good", "approve");
+  h.fail.add("move");
+  await h.tick();
+  assert.equal(h.state[String(N)].confirmDone, false);
+  h.fail.delete("move");
+  await h.tick();
+  assert.equal(h.state[String(N)].confirmDone, true);
+  assert.ok(acted(h).includes("move ENG-123"));
+});
+
 test("confirm runs label, ready, move, reply in order and only once", async () => {
   const h = harness();
   await pinged(h);
@@ -873,4 +918,18 @@ test("ensuringLabel creates the label before the first add and retries until it 
   await add(1, "owner-confirmed");
   await add(2, "owner-confirmed");
   assert.deepEqual(calls, ["ensure", "ensure", "add 1 owner-confirmed", "add 2 owner-confirmed"]);
+});
+
+test("runOwnerConfirm saves state and ends the rollout only when the step ran", async () => {
+  const h = harness();
+  let saved = 0;
+  const save = () => void (saved += 1);
+  h.deps.listOpenPRs = async () => {
+    throw new Error("gh down");
+  };
+  assert.equal(await runOwnerConfirm(h.state, h.deps, true, save), true);
+  assert.equal(saved, 0);
+  h.deps.listOpenPRs = async () => [];
+  assert.equal(await runOwnerConfirm(h.state, h.deps, true, save), false);
+  assert.equal(saved, 1);
 });

@@ -165,9 +165,20 @@ async function envLive(deps: OwnerConfirmDeps, n: number, live: PrState, head: s
   return live.labels.includes(deps.liveLabel) && (await deps.envLiveFor(n, head));
 }
 
+const PRUNE_AFTER_MISSED_TICKS = 3;
+
+// A PR can drop out of the list for a tick (a gh hiccup, a filter gap), so an
+// entry goes only after it has been missing several ticks in a row.
 function pruneClosed(state: OwnerConfirmState, prs: OpenPR[]): void {
   const open = new Set(prs.map((p) => String(p.number)));
-  for (const key of Object.keys(state)) if (!open.has(key)) delete state[key];
+  for (const [key, entry] of Object.entries(state)) {
+    if (open.has(key)) {
+      delete entry.missedTicks;
+      continue;
+    }
+    entry.missedTicks = (entry.missedTicks ?? 0) + 1;
+    if (entry.missedTicks >= PRUNE_AFTER_MISSED_TICKS) delete state[key];
+  }
 }
 
 async function finishConfirm(
@@ -261,8 +272,11 @@ async function readResponse(
 ): Promise<boolean> {
   if (ping.thumbsUpBy.includes(ownerId)) return true;
   const read = await classifyFresh(deps, t, ping, ownerId);
-  for (const r of read) t.entry.classified.push(r.reply.id);
   const decisive = lastIndexWhere(read, (r) => r.verdict !== "neither");
+  // The approving reply stays unclassified until the confirm lands, so a failed
+  // confirm is retried next tick instead of losing the approval.
+  const approving = decisive !== -1 && read[decisive].verdict === "approve" ? read[decisive].reply.id : null;
+  for (const r of read) if (r.reply.id !== approving) t.entry.classified.push(r.reply.id);
   const question = lastIndexWhere(read, (r) => r.verdict === "neither");
   if (question > decisive) deps.raiseFlag(t.n, t.branch, OWNER_QUESTION, read[question].reply.createdAt);
   if (decisive === -1) return false;
@@ -427,6 +441,7 @@ export async function ownerConfirmOnce(
     if (opts.exemptOpen && !state[String(pr.number)]) {
       state[String(pr.number)] = { ...newEntry(key), exempt: true };
       exempted += 1;
+      deps.save?.();
     }
     if (state[String(pr.number)]?.exempt) continue;
     try {
@@ -438,4 +453,23 @@ export async function ownerConfirmOnce(
   }
   if (opts.exemptOpen) deps.log(`recorded ${exempted} open PR(s) as exempt from owner confirmation`);
   return true;
+}
+
+// One heartbeat of the step. Persists state only when the step ran, so a failed
+// first pass leaves no state file behind and the rollout exemption still
+// applies on the next start. Returns whether the rollout is still pending.
+export async function runOwnerConfirm(
+  state: OwnerConfirmState,
+  deps: OwnerConfirmDeps,
+  rollout: boolean,
+  save: () => void,
+): Promise<boolean> {
+  try {
+    if (!(await ownerConfirmOnce(state, deps, { exemptOpen: rollout }))) return rollout;
+    save();
+    return false;
+  } catch (err) {
+    console.error(`[owner-confirm] step failed: ${err}`);
+    return rollout;
+  }
 }

@@ -223,9 +223,9 @@ export function spikeDoneBody(creator: string | null): string {
 }
 
 // A viewer-authored comment counts as spike findings unless yimbot wrote it
-// (any <!-- yimbot: marker, or the plain review notice).
+// (any <!-- yimbot marker, colon or hyphen, or the plain review notice).
 export function isFindingsComment(body: string): boolean {
-  if (body.includes("<!-- yimbot:")) return false;
+  if (body.includes("<!-- yimbot")) return false;
   return !body.trim().endsWith("this ticket moved to review.");
 }
 

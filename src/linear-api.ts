@@ -238,7 +238,7 @@ export async function fetchIssuesInState(
           labels { nodes { name } }
           children(first: 1) { nodes { id } }
           creator { id displayName }
-          attachments { nodes { url } }
+          attachments(first: 20) { nodes { url } }
         }
       }
     }`,

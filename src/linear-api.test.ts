@@ -147,6 +147,16 @@ test("fetchIssuesInState flags an issue with a GitHub pull request attachment, i
   assert.deepEqual(issues.map((i) => i.hasPrLink), [true, false]);
 });
 
+test("fetchIssuesInState bounds the attachments connection to keep query complexity down", async () => {
+  let query = "";
+  const fetchImpl = (async (_url: string, init: { body: string }) => {
+    query = (JSON.parse(init.body) as { query: string }).query;
+    return { ok: true, status: 200, json: async () => ({ data: { issues: { nodes: [] } } }) };
+  }) as unknown as typeof fetch;
+  await fetchIssuesInState("key", { viewerId: "u", teamId: "t", stateId: "s" }, fetchImpl);
+  assert.match(query, /attachments\(first: \d+\)/);
+});
+
 test("fetchIssuesInState maps a decomposed parent: estimate 0, hasChildren true", async () => {
   const fetchImpl = fakeFetch({
     data: {

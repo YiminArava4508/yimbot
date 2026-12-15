@@ -22,6 +22,11 @@ export function blockedSessionName(prNumber: number): string {
   return `pr-${prNumber}-blocked`;
 }
 
+// The tmux session name for a PR's ticket-owner feedback fix (sibling of the others).
+export function ownerFixSessionName(prNumber: number): string {
+  return `pr-${prNumber}-owner`;
+}
+
 // Per-process record of the newest other-authored unresolved comment timestamp
 // (epoch ms) handled per PR. Re-triggering compares against this so a later round
 // of comments re-spawns while threads deliberately left unresolved do not loop.
@@ -41,19 +46,21 @@ export function blockedSessionName(prNumber: number): string {
 // live, so nothing else would ever clear it; after `pendingSpawnMaxMs` the
 // setup window it covers is over and the latch is dropped.
 // In-memory: a restart clears it (at most one already-handled round re-runs).
-export type FixKind = "fix" | "ci" | "conflict" | "blocked";
+export type FixKind = "fix" | "ci" | "conflict" | "blocked" | "owner";
 
-export const ALL_FIX_KINDS: FixKind[] = ["fix", "ci", "conflict", "blocked"];
+export const ALL_FIX_KINDS: FixKind[] = ["fix", "ci", "conflict", "blocked", "owner"];
+
+const SESSION_NAME_BY_KIND: Record<FixKind, (prNumber: number) => string> = {
+  fix: fixSessionName,
+  ci: ciSessionName,
+  conflict: conflictSessionName,
+  blocked: blockedSessionName,
+  owner: ownerFixSessionName,
+};
 
 // The session/window name for a PR's fix of a given kind.
 export function sessionNameFor(kind: FixKind, prNumber: number): string {
-  return kind === "fix"
-    ? fixSessionName(prNumber)
-    : kind === "ci"
-      ? ciSessionName(prNumber)
-      : kind === "conflict"
-        ? conflictSessionName(prNumber)
-        : blockedSessionName(prNumber);
+  return SESSION_NAME_BY_KIND[kind](prNumber);
 }
 
 export type ReviewState = {
@@ -199,9 +206,9 @@ async function reapObjectiveMet(kind: FixKind, prNumber: number, deps: PrReviewD
 // the fixer (up to a 90-minute stale reap). The running fixer is left to finish
 // or be reaped; only new fix work is what a flag holds off.
 //
-// Then skip if any fix (comment, conflict, blocked, or CI) is actively
+// Then skip if any fix (comment, conflict, blocked, CI, or owner) is actively
 // running, then handle in priority order: comments, then conflict, then
-// blocked, then CI. All four fixes
+// blocked, then CI. All five fix kinds
 // share the PR's worktree, so at most one is spawned per PR per tick; the others
 // are picked up a later tick once the running one has ended.
 //

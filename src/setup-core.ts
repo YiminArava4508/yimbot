@@ -482,6 +482,11 @@ export const hostLinks: HostLink[] = [
     label: "fix-pr-blocked skill (~/.claude/skills/fix-pr-blocked)",
   },
   {
+    source: join(repoRoot, "skills/address-owner-feedback"),
+    target: join(homedir(), ".claude/skills/address-owner-feedback"),
+    label: "address-owner-feedback skill (~/.claude/skills/address-owner-feedback)",
+  },
+  {
     source: join(repoRoot, "skills/merge-main"),
     target: join(homedir(), ".claude/skills/merge-main"),
     label: "merge-main skill (~/.claude/skills/merge-main)",

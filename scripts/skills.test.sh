@@ -65,6 +65,15 @@ lacks "$SK/refine-ticket/SKILL.md" "SPLIT_TICKETS" "no split switch in refine"
 lacks "$U" "--add-label preview" "sessions never label previews"
 has "$U" "~/preview-slots.sh <pr>" "uat checks preview eligibility"
 has "$U" "Preview: queued for a slot" "a queued PR is noted, not blocked"
+has "$U" "<!-- yimbot:preview-walk:<sha> -->" "walk comment starts with the sha marker"
+has "$PICKUP" 'a gemini PR opens with `--draft` in both modes' "possibly gated gemini PRs open as drafts"
+has "$PICKUP" '/owner-confirm"` says `on`' "pickup reads the daemon's owner-confirm status"
+has "$PICKUP" 'a Linear `eng-*` ticket' "only Linear tickets are gated"
+has "$PICKUP" '`~/preview-slots.sh <pr>` exits 0' "gated needs an eligible preview"
+lacks "$PICKUP" "then treat the PR as gated" "an unknown exit never strands a draft"
+has "$PICKUP" 'run `gh pr ready <pr>`' "autonomous not-gated PRs are marked ready"
+has "$PICKUP" "unless UAT failed, move the ticket to Review" "UAT-failed PRs never skip the draft rule"
+has "$PICKUP" "do not move a gated ticket to Review" "gated tickets wait for the owner"
 
 has "$U" "wait-local-env.sh <absolute-worktree-path> 540" "wait exits before the tool timeout"
 
@@ -77,6 +86,13 @@ has "$C" "Prove or skip" "contract skips unproven changes"
 has "$C" "pnpm typecheck" "contract verifies with typecheck"
 
 D="$SK/dead-code-scan/SKILL.md"
+frontmatter_ok address-owner-feedback
+has "$SK/address-owner-feedback/SKILL.md" "never writes to Linear" "owner skill never writes to Linear"
+has "$SK/address-owner-feedback/SKILL.md" "~/get-ticket.sh" "owner skill reads the ticket through the script"
+has "$SK/address-owner-feedback/SKILL.md" '(@<displayName>)' "owner skill matches the owner by handle"
+has "$SK/address-owner-feedback/SKILL.md" "after the newest ping" "owner skill reads only replies after the newest ping"
+has "$SK/address-owner-feedback/SKILL.md" '`<!-- yimbot:`' "owner skill skips yimbot's own comments"
+
 frontmatter_ok dead-code-scan
 has "$D" 'invoke the `self-improve-contract` skill' "scan invokes the contract first"
 has "$D" "Never in scope" "scan lists what it must not touch"

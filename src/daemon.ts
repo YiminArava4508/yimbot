@@ -36,7 +36,9 @@ import {
   commentOnPr,
   compareStatus,
   defaultBranch,
+  ensureRepoLabel,
   fetchMasterAccess,
+  hasPrCommentWith,
   ghRunner,
   humanChangesRequested,
   listMyClosedUnmergedPRs,
@@ -51,7 +53,10 @@ import {
   prMergeCommit,
   prDiff,
   pathExistsAt,
+  prBody,
+  prHeadSha,
   prState,
+  previewBuiltFor,
   repoLabelExists,
   repoMergesManually,
   repoSlug,
@@ -59,10 +64,13 @@ import {
   requiredChecks,
   squashMergePr,
   unresolvedThreadInfo,
+  updateBranch,
   viewerLogin,
 } from "./gh.ts";
 import { judgeAcceptance, type JudgeRunner } from "./judge.ts";
 import type { PreviewDeps } from "./preview.ts";
+import { ensuringLabel, OWNER_CONFIRM_LABEL, ownerReminderHours, previewWalkMarker } from "./owner-confirm.ts";
+import { writeOwnerConfirmStatus } from "./owner-confirm-state.ts";
 import { describeLabelFilter, parseAfterReleaseLabel, parseLabelFilter } from "./labels.ts";
 import { parseRejectLabel } from "./reject.ts";
 import {
@@ -84,7 +92,7 @@ import { makePrLabelFilter } from "./pr-filter.ts";
 import { QA_MARKER, qaConfigFor } from "./qa.ts";
 import { ensureHostLinks } from "./setup.ts";
 import { ensureReadsUnblocked, MANAGED_SETTINGS_PATHS, projectSettingsPaths, userSettingsPath } from "./read-block.ts";
-import { sessionScriptPath, startWatcher, worktreesDir } from "./watcher.ts";
+import { sessionScriptPath, startWatcher, type WatcherConfig, worktreesDir } from "./watcher.ts";
 
 export async function startDaemon(): Promise<() => void> {
   pinEventsLog();
@@ -642,6 +650,44 @@ export async function startDaemon(): Promise<() => void> {
       ? `[yimbot] preview step ON: up to ${previewCap} "${previewLabel}" PRs repo-wide, released on approval`
       : `[yimbot] preview step OFF (${previewOffReason})`,
   );
+  // Owner confirmation step: the ticket's creator checks a gated PR's feature
+  // env before review. Rides on the preview step, whose label means an env.
+  const autoOwnerConfirm = !isOff(envOr("AUTO_OWNER_CONFIRM", "true"));
+  const reminderHours = ownerReminderHours(process.env.OWNER_REMINDER_HOURS);
+  let ownerConfirm: WatcherConfig["ownerConfirm"] = null;
+  let ownerConfirmOffReason = "";
+  if (!autoOwnerConfirm) ownerConfirmOffReason = "AUTO_OWNER_CONFIRM is off";
+  else if (!preview || !prReview) ownerConfirmOffReason = "the preview step is off";
+  if (autoOwnerConfirm && preview && prReview) {
+    const ensureOwnerLabel = () => ensureRepoLabel(gh, OWNER_CONFIRM_LABEL, "Ticket owner confirmed the feature env");
+    try {
+      await ensureOwnerLabel();
+    } catch (err) {
+      console.log(`[yimbot] "${OWNER_CONFIRM_LABEL}" label setup failed, retrying on the first confirm (${err})`);
+    }
+    ownerConfirm = {
+      listOpenPRs: prReview.listFixableOpenPRs,
+      prState: (n) => prState(gh, n),
+      headSha: (n) => prHeadSha(gh, n),
+      prBody: (n) => prBody(gh, n),
+      hasWalkComment: (n, sha) => hasPrCommentWith(gh, n, previewWalkMarker(sha)),
+      envLiveFor: (_n, sha) => previewBuiltFor(gh, sha),
+      addLabel: ensuringLabel(ensureOwnerLabel, (n, label) => addLabel(gh, n, label)),
+      markReady: (n) => markPrReadyForReview(gh, n),
+      updateBranch: (n) => updateBranch(gh, n),
+      previewLabel,
+      liveLabel: "preview-live",
+      reminderMs: reminderHours * 60 * 60_000,
+      reviewStateName,
+    };
+  }
+  // Sessions read this to decide whether a PR they open waits for its owner.
+  writeOwnerConfirmStatus(ownerConfirm !== null);
+  console.log(
+    ownerConfirm
+      ? `[yimbot] owner confirm step ON: pinging ticket owners on live "${previewLabel}" envs, reminding every ${reminderHours}h`
+      : `[yimbot] owner confirm step OFF (${ownerConfirmOffReason})`,
+  );
   console.log(
     ready
       ? `[yimbot] ready step ON: adding "${readyLabelName}" label to clean PRs (autonomous only, ${readySoakMs / 60_000}m soak, up to ${maxQueued} approved PRs queued, ${maxAwaitingReview === undefined ? "no cap" : `max ${maxAwaitingReview}`} awaiting review, never removed)`
@@ -795,6 +841,7 @@ export async function startDaemon(): Promise<() => void> {
     qa,
     ready,
     preview,
+    ownerConfirm,
     blocked,
     dependencyScan,
   });

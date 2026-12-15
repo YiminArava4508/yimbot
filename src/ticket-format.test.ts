@@ -13,8 +13,8 @@ const ticket: Ticket = {
   assignee: "Yimin",
   description: "Build the widget.\n\n- [ ] AC one",
   comments: [
-    { author: "Ada", createdAt: "2026-09-01T10:00:00.000Z", body: "Use the v2 endpoint." },
-    { author: null, createdAt: "2026-09-02T11:30:00.000Z", body: "Bot note." },
+    { author: "Ada", authorHandle: "ada", createdAt: "2026-09-01T10:00:00.000Z", body: "Use the v2 endpoint." },
+    { author: null, authorHandle: null, createdAt: "2026-09-02T11:30:00.000Z", body: "Bot note." },
   ],
 };
 
@@ -34,12 +34,12 @@ test("formatTicket prints the description verbatim under its own heading", () =>
   assert.match(out, /## Description\n\nBuild the widget\.\n\n- \[ \] AC one\n/);
 });
 
-test("formatTicket lists comments oldest first with author and date", () => {
+test("formatTicket lists comments oldest first with author, handle and full timestamp", () => {
   const out = formatTicket(ticket);
-  const ada = out.indexOf("### Ada (2026-09-01)");
-  const bot = out.indexOf("### unknown (2026-09-02)");
+  const ada = out.indexOf("### Ada (@ada) (2026-09-01T10:00:00.000Z)");
+  const bot = out.indexOf("### unknown (2026-09-02T11:30:00.000Z)");
   assert.ok(ada > 0 && bot > ada);
-  assert.match(out, /### Ada \(2026-09-01\)\n\nUse the v2 endpoint\.\n/);
+  assert.match(out, /### Ada \(@ada\) \(2026-09-01T10:00:00\.000Z\)\n\nUse the v2 endpoint\.\n/);
 });
 
 test("formatTicket says so when there is no description, no comments, no estimate", () => {

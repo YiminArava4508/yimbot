@@ -19,7 +19,7 @@ export type RejectDeps = {
   fetchTicket: (
     id: string,
   ) => Promise<{ id: string; teamId: string; identifier: string; estimate: number | null }>;
-  comment: (issueId: string, body: string) => Promise<void>;
+  comment: (issueId: string, body: string) => Promise<unknown>;
   addLabel: (issueId: string, teamId: string, label: string) => Promise<void>;
   moveToTodo: (identifier: string) => Promise<void>;
 };

@@ -1,7 +1,7 @@
 import { filterArchiveReady, freshPrecheckState, type PrecheckResult, type PrecheckState } from "./claim-precheck.ts";
 import { execFileSync, spawn } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   type AC,
@@ -51,6 +51,7 @@ import {
   type CycleTodoIssue,
   fetchMarkedCommentBody,
   fetchCycleTodoIssues,
+  fetchOwnerThread,
   fetchIssueByIdentifier,
   fetchIssueEstimate,
   fetchInProgressIssuesWithBlockers,
@@ -63,24 +64,30 @@ import {
   moveIssueToStateByName,
   type StateIssue,
   upsertMarkedComment,
+  fetchCommentBodiesBy,
   type TicketState,
 } from "./linear-api.ts";
 import { advanceOnce, type AdvanceDeps, freshAdvanceState } from "./pr-advance.ts";
 import { boardReadyKind, boardReadyToMerge, freshReadyState, type PrReadyDeps, readyOnce } from "./pr-ready.ts";
 import {
   blockedSessionName,
-  ciSessionName,
-  conflictSessionName,
+  ALL_FIX_KINDS,
   type FixKind,
-  fixSessionName,
   freshReviewState,
   type PrReviewDeps,
+  ownerFixSessionName,
   reviewOnce,
+  sessionNameFor,
 } from "./pr-review.ts";
 import { freshQaState, loadQaState, type QaPhase, type QaUnit, saveQaState } from "./qa-state.ts";
 import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape } from "./tracker-state.ts";
 import { qaOnce, type QaDeps } from "./qa.ts";
 import { freshPreviewState, type PreviewDeps, previewOnce } from "./preview.ts";
+import { hasOwnerPing, holdsOwnerFix, isReaped, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, ownerConfirmOnce } from "./owner-confirm.ts";
+import { loadOwnerConfirmState, ownerConfirmStatePath, saveOwnerConfirmState } from "./owner-confirm-state.ts";
+import { buildOwnerReplyPrompt, parseOwnerReplyVerdict } from "./owner-reply.ts";
+import { runHeadless, withoutApiKey } from "./headless.ts";
+import { envOr } from "./env.ts";
 import { freshRefineState, refineOnce, type RefineDeps } from "./refine.ts";
 import { freshSelfImproveState, selfImproveOnce, type SelfImproveDeps } from "./self-improve.ts";
 import { SELF_IMPROVE_JOBS, type SelfImproveJob } from "./self-improve-jobs.ts";
@@ -194,7 +201,7 @@ export function reviewNoticeBody(people: string[]): string | null {
 }
 
 export type ReviewNoticeDeps = {
-  comment: (issueId: string, body: string) => Promise<void>;
+  comment: (issueId: string, body: string) => Promise<unknown>;
   log: (msg: string) => void;
 };
 
@@ -213,6 +220,13 @@ export const SPIKE_DONE_MARKER = "<!-- yimbot:spike-done -->";
 export function spikeDoneBody(creator: string | null): string {
   const text = "findings are in the comments above. No code was needed, so this ticket moved to Done.";
   return `${SPIKE_DONE_MARKER}\n${creator ? `@${creator} ${text}` : text}`;
+}
+
+// A viewer-authored comment counts as spike findings unless yimbot wrote it
+// (any <!-- yimbot: marker, or the plain review notice).
+export function isFindingsComment(body: string): boolean {
+  if (body.includes("<!-- yimbot:")) return false;
+  return !body.trim().endsWith("this ticket moved to review.");
 }
 
 export type CodelessSpikeDeps = {
@@ -247,6 +261,8 @@ export async function isCodelessSpike(identifier: string, deps: CodelessSpikeDep
 
 export type SpikeSweepDeps = {
   isCodeless: (identifier: string) => Promise<boolean>;
+  // True once the spike session has posted its findings on the ticket.
+  hasFindings: (issueId: string) => Promise<boolean>;
   // Idempotent: edits the SPIKE_DONE_MARKER comment in place when it exists.
   upsertComment: (issueId: string, body: string) => Promise<void>;
   moveToDone: (identifier: string) => Promise<void>;
@@ -280,6 +296,13 @@ export async function closeCodelessSpikes(
       continue;
     }
     if (!(await deps.isCodeless(issue.identifier))) continue;
+    try {
+      if (!(await deps.hasFindings(issue.id))) continue;
+    } catch (err) {
+      deps.log(`findings lookup failed on ${issue.identifier}, leaving it for the next heartbeat: ${err}`);
+      handled.add(issue.id);
+      continue;
+    }
     handled.add(issue.id);
     deps.markRow(issue.identifier, "spike_awaiting_approval");
     try {
@@ -940,6 +963,26 @@ export type WatcherConfig = {
   // gh-backed hooks for the preview step; null disables it (AUTO_PREVIEW off, the
   // repo has no preview label, or gh unavailable). See preview.ts.
   preview: Omit<PreviewDeps, "log"> | null;
+  // gh-backed hooks for the owner confirmation step; null disables it
+  // (AUTO_OWNER_CONFIRM off, or the preview step off).
+  // The watcher adds the Linear side, the classifier, fix spawning and flags.
+  ownerConfirm:
+    | (Omit<
+        OwnerConfirmDeps,
+        | "log"
+        | "inFlightFixKinds"
+        | "flagged"
+        | "raiseFlag"
+        | "clearFlag"
+        | "spawnOwnerFix"
+        | "emit"
+        | "now"
+        | "fetchThread"
+        | "postComment"
+        | "moveToReview"
+        | "classify"
+      > & { reviewStateName: string })
+    | null;
   // gh-backed source for the blocked-by handling (claim deferral + reconcile
   // move-back); null disables both (gh unavailable). Reuses listMyMergedPRs.
   blocked: {
@@ -1180,24 +1223,18 @@ export function unlockFromFixer(branch: string): void {
 
 // The session/window name for a PR's fix of a given kind.
 function fixNameForKind(prNumber: number, kind: FixKind): string {
-  return kind === "fix"
-    ? fixSessionName(prNumber)
-    : kind === "ci"
-      ? ciSessionName(prNumber)
-      : kind === "conflict"
-        ? conflictSessionName(prNumber)
-        : blockedSessionName(prNumber);
+  return sessionNameFor(kind, prNumber);
 }
 
 // Which fix kinds are currently in flight for a PR. A fix (comment `pr-<n>-fix`,
-// CI `pr-<n>-ci`, conflict `pr-<n>-conflict`, or blocked `pr-<n>-blocked`) lives
+// CI `pr-<n>-ci`, conflict `pr-<n>-conflict`, blocked `pr-<n>-blocked`, or owner `pr-<n>-owner`) lives
 // either as a standalone session (when the ticket session was gone) or as a
 // window inside the branch's ticket session. Any present kind means a fixer is
 // on this PR's shared worktree.
 export function inFlightFixKinds(prNumber: number, branch: string): FixKind[] {
   const ticketSession = sanitizeBranchToSession(branch);
   const kinds: FixKind[] = [];
-  for (const kind of ["fix", "ci", "conflict", "blocked"] as FixKind[]) {
+  for (const kind of ALL_FIX_KINDS) {
     const name = fixNameForKind(prNumber, kind);
     if (tmuxHasSession(name) || tmuxWindowExists(ticketSession, name)) kinds.push(kind);
   }
@@ -1775,6 +1812,10 @@ export function startWatcher(config: WatcherConfig): () => void {
     return {
       isCodeless: (identifier) =>
         isCodelessSpike(identifier, { worktreeDirs: listWorktreeDirs, worktreesDir, prBranches, hasNoCode: worktreeHasNoCode }),
+      hasFindings: async (id) => {
+        const bodies = await fetchCommentBodiesBy(config.apiKey, id, config.spikeReviewContext.viewerId);
+        return bodies.some(isFindingsComment);
+      },
       upsertComment: (id, body) => upsertMarkedComment(config.apiKey, id, SPIKE_DONE_MARKER, body),
       moveToDone: async (identifier) => {
         await moveIssueToStateByName(config.apiKey, identifier, config.doneStateName);
@@ -2033,6 +2074,10 @@ export function startWatcher(config: WatcherConfig): () => void {
     const k = branch ? prRowKey({ branch, pr: n, repo }) : deriveKey({ pr: n });
     return { ...k, repo, prTitle: prTitleByNumber.get(n) };
   };
+  // Loaded before the ready step, which holds a pinged PR until its owner confirms.
+  // No state file yet means the step's first run: PRs already open are exempt.
+  let ownerRollout = !existsSync(ownerConfirmStatePath());
+  const ownerState = loadOwnerConfirmState();
   const readyDeps: PrReadyDeps | null = config.ready && {
     ...config.ready,
     listOpenPRs: async () => {
@@ -2053,7 +2098,7 @@ export function startWatcher(config: WatcherConfig): () => void {
     // stale fix status. The label writers stay pure GitHub side effects. A ready
     // draft says "draft pr" instead: it cannot merge until a human marks it
     // ready for review.
-    onVerdict: (n: number, verdict, hasLabel, isDraft, reason, manual, approved, changesRequested) => {
+    onVerdict: (n: number, verdict, hasLabel, isDraft, reason, manual, approved, changesRequested, awaitingOwner) => {
       const k = keyForPr(n);
       if (!boardReadyToMerge(verdict, hasLabel)) {
         const status = currentStatus(k.key);
@@ -2074,7 +2119,10 @@ export function startWatcher(config: WatcherConfig): () => void {
       }
       // A PR the overlap gate is holding keeps its "waiting on queue" row until the label goes on.
       if (!hasLabel && currentStatus(k.key) === statusFor("queue_held")?.status) return;
-      emitStatus({ kind: boardReadyKind(isDraft, hasLabel, readMode(), manual, approved, changesRequested), key: k.key, label: k.label, pr: n, repo: k.repo, prTitle: k.prTitle });
+      const kind = boardReadyKind(isDraft, hasLabel, readMode(), manual, approved, changesRequested, awaitingOwner);
+      // The owner step's reap status outlives this tick's awaiting-owner verdict.
+      const shown = kind === "awaiting_owner" && isReaped(ownerState, n) ? "env_reaped" : kind;
+      emitStatus({ kind: shown, key: k.key, label: k.label, pr: n, repo: k.repo, prTitle: k.prTitle });
     },
     // Where the row sits, reported separately from its status so a queued PR
     // stays in the merge pane while its status walks through a CI fix or a
@@ -2097,6 +2145,10 @@ export function startWatcher(config: WatcherConfig): () => void {
       emitStatus({ kind: "queue_held", key: k.key, label: k.label, pr: n, repo: k.repo, prTitle: k.prTitle, waitingOn: [holder], waitNote: config.prReview?.holderNote?.(holder) });
     },
     addLabel: (n: number, label: string) => config.ready!.addLabel(n, label),
+    // The owner step tracks home-repo PRs only; an extra-repo PR can share a number.
+    awaitingOwner: config.ownerConfirm
+      ? (n, labels) => !prRepoByNumber.has(n) && hasOwnerPing(ownerState, n) && !labels.includes(OWNER_CONFIRM_LABEL)
+      : undefined,
     mode: readMode,
     now: () => Date.now(),
     log: readyLog,
@@ -2106,6 +2158,71 @@ export function startWatcher(config: WatcherConfig): () => void {
   const previewDeps: PreviewDeps | null = config.preview && {
     ...config.preview,
     log: (msg) => console.log(`[preview] ${msg}`),
+  };
+
+  const ownerLog = (msg: string) => console.log(`[owner-confirm] ${msg}`);
+  const { ownerConfirm } = config;
+  // An owner reply is untrusted text: classify it with no tools, from an empty
+  // dir, so no CLAUDE.md or project memory rides along.
+  const classifyOwnerReply = ownerConfirm
+    ? runHeadless(envOr("IMPL_MODEL", "sonnet"), mkdtempSync(join(tmpdir(), "yimbot-owner-reply-")), undefined, undefined, withoutApiKey(), {
+        restricted: true,
+      })
+    : null;
+  const ownerDeps: OwnerConfirmDeps | null = ownerConfirm && classifyOwnerReply && prReviewDeps && {
+    ...ownerConfirm,
+    fetchThread: (identifier, n) => fetchOwnerThread(config.apiKey, identifier, n),
+    postComment: (issueId, body, parentId) => createComment(config.apiKey, issueId, body, fetch, parentId),
+    moveToReview: async (identifier) => {
+      await moveIssueToStateByName(config.apiKey, identifier, ownerConfirm.reviewStateName);
+    },
+    classify: async (reply) => {
+      try {
+        return parseOwnerReplyVerdict(await classifyOwnerReply(buildOwnerReplyPrompt(reply)));
+      } catch (err) {
+        ownerLog(`classifier failed: ${err}`);
+        return null;
+      }
+    },
+    // The review step runs first in the tick, and a fixer it just spawned is
+    // not visible in tmux yet, so its pending latch counts as in flight.
+    inFlightFixKinds: (n, branch) => {
+      const kinds = inFlightFixKinds(n, branch);
+      const pending = reviewState.pendingSpawn.get(n);
+      if (pending && Date.now() - pending.at < prReviewDeps.pendingSpawnMaxMs) kinds.push(pending.kind);
+      return kinds;
+    },
+    flagged: (n, branch) => {
+      attentionSnapshot ??= foldAttention(readEvents());
+      const reasons = attentionSnapshot.get(prRowKey({ branch, pr: n }).key)?.reasons ?? new Set<string>();
+      return holdsOwnerFix(readMode(), reasons);
+    },
+    // Drops the tick's attention memo so `flagged` sees this raise right away.
+    raiseFlag: (n, branch, reason, signalTs) => {
+      prReviewDeps.raiseFlag(n, branch, reason, signalTs);
+      attentionSnapshot = null;
+    },
+    clearFlag: (n, branch, reason) => {
+      attentionSnapshot ??= foldAttention(readEvents());
+      const { key, label } = prRowKey({ branch, pr: n });
+      if (!attentionSnapshot.get(key)?.reasons.has(reason)) return;
+      emitEvent({ kind: "unflagged", key, label, reason });
+      attentionSnapshot = null;
+    },
+    spawnOwnerFix: (n, branch) => {
+      const { key, label } = prRowKey({ branch, pr: n });
+      emitEvent({ kind: "owner_fix_started", key, label, title: titleFromBranch(branch), pr: n });
+      lockForFixer(branch, "owner", n);
+      spawnFixSession(ownerFixSessionName(n), branch);
+      reviewState.pendingSpawn.set(n, { kind: "owner", at: Date.now() });
+    },
+    emit: (n, branch, kind) => {
+      const { key, label } = prRowKey({ branch, pr: n });
+      emitStatus({ kind, key, label, title: titleFromBranch(branch), pr: n });
+    },
+    save: () => saveOwnerConfirmState(ownerState),
+    now: Date.now,
+    log: ownerLog,
   };
 
   const refineLog = (msg: string) => console.log(`[refine] ${msg}`);
@@ -2348,6 +2465,14 @@ export function startWatcher(config: WatcherConfig): () => void {
       }
       if (readyDeps) await readyOnce(readyState, readyDeps);
       if (previewDeps) await previewOnce(previewState, previewDeps);
+      if (ownerDeps) {
+        try {
+          if (await ownerConfirmOnce(ownerState, ownerDeps, { exemptOpen: ownerRollout })) ownerRollout = false;
+        } catch (err) {
+          console.error(`[owner-confirm] step failed: ${err}`);
+        }
+        saveOwnerConfirmState(ownerState);
+      }
       // Refine runs right before claim so an estimate that lands this tick is
       // visible to the claim query on the next one, never mid-selection.
       await refineOnce(refineState, refineDeps);

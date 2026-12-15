@@ -918,3 +918,42 @@ test("three overlapping PRs are labeled one per merge", async () => {
   await tick();
   assert.deepEqual([...labeled], [8082, 8087, 8090]);
 });
+
+test("autonomous never labels a PR awaiting its owner", async () => {
+  const h = harness({ awaitingOwner: () => true, soakMs: 0 }, []);
+  await readyOnce(h.state, h.deps);
+  assert.equal(h.added.length, 0);
+});
+
+test("autonomous labels it once confirmed", async () => {
+  const h = harness({ awaitingOwner: () => false, soakMs: 0 }, []);
+  await readyOnce(h.state, h.deps);
+  assert.deepEqual(h.added, [{ n: 4706, label: LABEL }]);
+});
+
+test("awaitingOwner receives the PR number and its live labels", async () => {
+  const seen: { n: number; labels: string[] }[] = [];
+  const h = harness({ awaitingOwner: (n, labels) => (seen.push({ n, labels }), false) }, ["x"]);
+  await readyOnce(h.state, h.deps);
+  assert.deepEqual(seen[0], { n: 4706, labels: ["x"] });
+});
+
+test("boardReadyKind shows awaiting_owner ahead of draft_pr", () => {
+  assert.equal(boardReadyKind(true, false, "autonomous", false, true, false, true), "awaiting_owner");
+  assert.equal(boardReadyKind(false, false, "supervised", false, true, false, true), "awaiting_owner");
+  assert.equal(boardReadyKind(true, false, "autonomous", false, true, false, false), "draft_pr");
+});
+
+test("supervised reports awaitingOwner in onVerdict", async () => {
+  const seen: boolean[] = [];
+  const h = harness(
+    {
+      mode: () => "supervised",
+      awaitingOwner: () => true,
+      onVerdict: (_n, _v, _hasLabel, _isDraft, _reason, _manual, _approved, _changes, awaitingOwner) => void seen.push(awaitingOwner),
+    },
+    [],
+  );
+  await readyOnce(h.state, h.deps);
+  assert.deepEqual(seen, [true]);
+});

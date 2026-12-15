@@ -24,7 +24,9 @@ supervised mode, comments and changes-requested reviews from anyone outside
 `TRUSTED_REVIEWERS` (defaults to the Copilot reviewers) flag the PR and halt every
 fix session on it until you unflag it, the `ready-to-merge` label is never
 written, idle nudges are off, and sessions open PRs as drafts. Autonomous mode
-turns those on.
+turns those on. While owner confirmation (below) is on, gemini PRs for
+Linear tickets open as drafts in both modes; the gated ones wait for their
+owner to be marked ready, and the others follow the mode as before.
 
 **Master mode.** One machine can be the master: it runs self-improvement and,
 when `AUTO_MASTER_MERGE` is on, reviews open PRs on the yimbot repo and
@@ -167,6 +169,27 @@ flowchart TD
   that cannot use one with the reason; `~/preview-slots.sh <pr>` checks one PR.
   *(optional; settings: `AUTO_PREVIEW`, on by default; `PREVIEW_LABEL`, defaults
   to `preview`; `PREVIEW_CAP`, defaults to 10)*
+- **Owner confirmation:** when a draft gemini PR's feature environment is live,
+  yimbot pings the ticket's creator on Linear with the preview link (the row
+  shows `awaiting owner`). A thumbs up or an approving reply adds the
+  `owner-confirmed` label, marks the PR ready, and moves the ticket to Review.
+  Each reply is classified as approve, changes, or neither, and the newest
+  approve or changes reply decides. Changes start a fix session (`addressing
+  owner feedback`) that pushes and pings again; a fix that pushes nothing
+  flags the row. Neither raises the board flag so you can answer, and a later
+  approve or changes reply clears it. With no answer it reminds the owner
+  every 24 hours. Only Linear tickets are gated (Shortcut tickets have no
+  thread to ping on), and PRs already open the first time the step runs are
+  never pinged. The daemon writes `on` or
+  `off` to the `owner-confirm` file next to the events log at startup, so
+  sessions know whether to wait for the owner. In
+  supervised mode your `r` key can still queue an unconfirmed PR (its row shows
+  `awaiting owner`). If the
+  environment is reaped while waiting (`env reaped, retrying`), it asks for a
+  new slot after 24 hours, doubling each retry up to 7 days. The ready step
+  holds `ready-to-merge` until the PR is confirmed. *(optional; settings:
+  `AUTO_OWNER_CONFIRM`, on by default, needs the preview step;
+  `OWNER_REMINDER_HOURS`, defaults to 24)*
 - **Grab the next task (blue):** while you have fewer than your work-in-progress
   limit of tickets in progress, it pulls your top current-cycle to-do into progress so the
   deploy step picks it up next time. A ticket whose Linear "blocked by" relations

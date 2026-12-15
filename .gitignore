@@ -14,4 +14,6 @@ architecture-map-*.json
 docs/superpowers/
 mode
 refine
+owner-confirm
+owner-confirm.json
 self-improve.json

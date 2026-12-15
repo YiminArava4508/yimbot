@@ -134,7 +134,11 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      file is missing, treat it as `supervised`). In `supervised` mode pass
      `--draft` (a human marks the PR ready for review); in `autonomous`
      mode open it non-draft. The daemon's review and ready steps process
-     drafts too, so this only gates the merge. A `UAT: failed` result from
+     drafts too, so this only gates the merge. One exception: when
+     `"$(dirname "$EVENTS_LOG")/owner-confirm"` says `on` and the ticket is
+     a Linear `eng-*` ticket, a gemini PR opens with `--draft` in both modes,
+     because the owner confirmation step may mark it ready (see Preview
+     below). A `UAT: failed` result from
      step 6a forces `--draft` in either mode, and a failed preview walk-through
      converts the PR back to draft (`gh pr ready --undo`). **Always create a brand-new
      PR; never reopen a previously
@@ -145,7 +149,18 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      commit/PR conventions: never mention Claude, Claude Code, or AI, and
      add no "Generated with" or "Co-Authored-By" trailers.
    - **Preview (gemini PRs).** Right after `gh pr create`,
-     invoke the `ticket-uat` skill now (preview phase).
+     invoke the `ticket-uat` skill now (preview phase). Then check
+     gating. The PR is gated by owner confirmation only when all three
+     hold: `"$(dirname "$EVENTS_LOG")/owner-confirm"` says `on` (an unset
+     `EVENTS_LOG` or a missing file means off), the ticket is a Linear
+     `eng-*` ticket (never a Shortcut `sc-*` one), and
+     `~/preview-slots.sh <pr>` exits 0. If the script exits with anything
+     other than 0 or 3, run it once more and use that result. A gated PR
+     stays a draft: do not move a gated ticket to Review. The daemon moves
+     it when the ticket's owner confirms the preview. A PR that is not gated
+     follows the mode rule: unless UAT failed, move the ticket to Review as
+     below in both modes, and in `autonomous` mode, if it opened as a draft,
+     run `gh pr ready <pr>`.
    - **If the change lands in another repo** (a terraform repo, say), branch
      there under the same name as this worktree's branch and open the PR from
      that checkout (`gh pr create` in that directory). The board links a PR to
@@ -172,7 +187,8 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
    - **Move the ticket to the Review column** in the kanban board (not Done,
      since Review signals the PR is ready for someone to review) once the
      PR is open. Move it once. Skip this when UAT failed
-     (local or preview phase): the draft PR waits for a human.
+     (local or preview phase): the draft PR waits for a human. Skip it too
+     for a gated gemini PR (see Preview above).
    - **Spin up the local server on this session's tmux pane** so the change
      can be inspected running. When step 6a already started it, this no-ops.
    Then STOP. Print a summary of what changed, the PR URL, the preview URL when one was requested, and the test result.

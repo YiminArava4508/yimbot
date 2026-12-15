@@ -1,7 +1,8 @@
 // src/ticket-format.ts
 // The text ~/get-ticket.sh prints for a session to read. Markdown, so the
 // description's own checklists and code blocks survive untouched.
-export type TicketComment = { author: string | null; createdAt: string; body: string };
+// authorHandle is the Linear displayName a comment's @mention uses.
+export type TicketComment = { author: string | null; authorHandle: string | null; createdAt: string; body: string };
 
 export type Ticket = {
   identifier: string;
@@ -17,8 +18,9 @@ export type Ticket = {
   blockedBy?: { identifier: string; stateName: string }[];
 };
 
-function day(iso: string): string {
-  return iso.slice(0, 10);
+function commentHeading(c: TicketComment): string {
+  const handle = c.authorHandle ? ` (@${c.authorHandle})` : "";
+  return `### ${c.author ?? "unknown"}${handle} (${c.createdAt})`;
 }
 
 export function formatTicket(t: Ticket): string {
@@ -35,7 +37,7 @@ export function formatTicket(t: Ticket): string {
   lines.push(`Assignee: ${t.assignee ?? "unassigned"}`, "", "## Description", "", t.description || "(none)", "", "## Comments", "");
   if (t.comments.length === 0) lines.push("(none)");
   for (const c of t.comments) {
-    lines.push(`### ${c.author ?? "unknown"} (${day(c.createdAt)})`, "", c.body, "");
+    lines.push(commentHeading(c), "", c.body, "");
   }
   return lines.join("\n").replace(/\n*$/, "\n");
 }

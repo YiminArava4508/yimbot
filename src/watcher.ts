@@ -295,6 +295,7 @@ export async function closeCodelessSpikes(
       handled.add(issue.id);
       continue;
     }
+    if (issue.hasPrLink) continue;
     if (!(await deps.isCodeless(issue.identifier))) continue;
     try {
       if (!(await deps.hasFindings(issue.id))) continue;

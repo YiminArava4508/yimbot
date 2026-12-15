@@ -203,7 +203,11 @@ export type StateIssue = LinearIssue & {
   // 0-point estimate); the review step ignores them.
   estimate: number | null;
   hasChildren: boolean;
+  // A GitHub PR is attached, in any repo, including ones the daemon does not watch.
+  hasPrLink: boolean;
 };
+
+const GITHUB_PR_URL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
 export async function fetchIssuesInState(
   apiKey: string,
@@ -215,6 +219,7 @@ export async function fetchIssuesInState(
     labels: { nodes: { name: string }[] };
     children: { nodes: { id: string }[] };
     creator?: { id: string; displayName: string } | null;
+    attachments?: { nodes: { url: string }[] };
   };
   type IssuesData = { issues: { nodes: Node[] } };
   const data = await gql<IssuesData>(
@@ -233,6 +238,7 @@ export async function fetchIssuesInState(
           labels { nodes { name } }
           children(first: 1) { nodes { id } }
           creator { id displayName }
+          attachments { nodes { url } }
         }
       }
     }`,
@@ -252,6 +258,7 @@ export async function fetchIssuesInState(
       creator,
       estimate: n.estimate ?? null,
       hasChildren: n.children.nodes.length > 0,
+      hasPrLink: (n.attachments?.nodes ?? []).some((a) => GITHUB_PR_URL.test(a.url)),
     };
   });
 }

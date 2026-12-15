@@ -112,8 +112,39 @@ test("fetchIssuesInState returns issue nodes", async () => {
     fetchImpl,
   );
   assert.deepEqual(issues, [
-    { id: "i-1", identifier: "ENG-42", title: "Fix login", labels: [], estimate: 3, hasChildren: false, people: [], creator: null },
+    { id: "i-1", identifier: "ENG-42", title: "Fix login", labels: [], estimate: 3, hasChildren: false, people: [], creator: null, hasPrLink: false },
   ]);
+});
+
+test("fetchIssuesInState flags an issue with a GitHub pull request attachment, in any repo", async () => {
+  const fetchImpl = fakeFetch({
+    data: {
+      issues: {
+        nodes: [
+          {
+            id: "i-1",
+            identifier: "ENG-4733",
+            title: "Names cut off",
+            estimate: 1,
+            labels: { nodes: [] },
+            children: { nodes: [] },
+            attachments: { nodes: [{ url: "https://github.com/MatthewsREIS/some-app/pull/86" }] },
+          },
+          {
+            id: "i-2",
+            identifier: "ENG-4734",
+            title: "Spike",
+            estimate: 1,
+            labels: { nodes: [] },
+            children: { nodes: [] },
+            attachments: { nodes: [{ url: "https://marketing.matthews.com/editor/abc" }] },
+          },
+        ],
+      },
+    },
+  });
+  const issues = await fetchIssuesInState("key", { viewerId: "u", teamId: "t", stateId: "s" }, fetchImpl);
+  assert.deepEqual(issues.map((i) => i.hasPrLink), [true, false]);
 });
 
 test("fetchIssuesInState maps a decomposed parent: estimate 0, hasChildren true", async () => {

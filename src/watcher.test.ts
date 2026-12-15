@@ -843,7 +843,7 @@ test("spikeDoneBody carries the marker, mentions only the creator, and has no em
 });
 
 function stateIssue(id: string, identifier: string, creator: string | null): StateIssue {
-  return { id, identifier, title: "T", labels: [], people: creator ? [creator] : [], creator, estimate: null, hasChildren: false };
+  return { id, identifier, title: "T", labels: [], people: creator ? [creator] : [], creator, estimate: null, hasChildren: false, hasPrLink: false };
 }
 
 function sweepDeps(over: Partial<SpikeSweepDeps> = {}) {
@@ -895,6 +895,17 @@ test("isFindingsComment ignores yimbot's own review notice and marked comments",
   assert.equal(isFindingsComment("<!-- yimbot-ac-tracker -->\n- [ ] criterion"), false);
   assert.equal(isFindingsComment("<!-- yimbot-dependency-scan -->\nno blockers"), false);
   assert.equal(isFindingsComment("The answer is X.\n\nNext steps: write a follow-up ticket."), true);
+});
+
+test("closeCodelessSpikes leaves a ticket with a linked PR alone, even when its PR is in an unwatched repo", async () => {
+  let lookups = 0;
+  const { calls, rows, deps } = sweepDeps({ isCodeless: async () => { lookups++; return true; } });
+  const linked = { ...stateIssue("i-1", "ENG-7", "sam"), hasPrLink: true };
+  const handled = await closeCodelessSpikes([linked], freshSpikeSweepState(), deps);
+  assert.deepEqual([...handled], []);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(rows, []);
+  assert.equal(lookups, 0);
 });
 
 test("closeCodelessSpikes leaves a codeless ticket with no findings in review, untouched", async () => {

@@ -1995,6 +1995,32 @@ test("spawnFixSession does not spawn when a credential is blocked", async () => 
   assert.equal(spawned, 0);
 });
 
+test("spawnFixSession releases the worktree lock when a credential blocks the spawn", async () => {
+  const released: string[] = [];
+  await spawnFixSession(
+    "pr-1-fix",
+    "feat/x",
+    async () => ({ blocked: [{ name: "atlas", env: "ATLAS_TOKEN", hint: "h", detail: "d" }] }),
+    (() => ({ unref() {}, once() {} })) as never,
+    (branch) => released.push(branch),
+  );
+  assert.deepEqual(released, ["feat/x"]);
+});
+
+test("spawnFixSession swallows a synchronous spawn throw and releases the lock", async () => {
+  const released: string[] = [];
+  await spawnFixSession(
+    "pr-1-fix",
+    "feat/x",
+    async () => ({ env: {} }),
+    (() => {
+      throw new Error("EAGAIN");
+    }) as never,
+    (branch) => released.push(branch),
+  );
+  assert.deepEqual(released, ["feat/x"]);
+});
+
 const blockedAtlas = [{ name: "atlas", env: "ATLAS_TOKEN", hint: "h", detail: "d" }];
 
 test("claimOnce leaves tickets in Todo while a credential is blocked", async () => {

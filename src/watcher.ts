@@ -1242,25 +1242,28 @@ export async function spawnFixSession(
   branch: string,
   resolveEnv: LaunchEnvResolver = (n) => launchEnvFor(n, { block: true, announce: false }),
   spawnProc: typeof spawn = spawn,
+  release: (branch: string) => void = unlockFromFixer,
 ): Promise<void> {
-  let resolved: LaunchEnvResult;
   try {
-    resolved = await resolveEnv(name);
+    const resolved = await resolveEnv(name);
+    if ("blocked" in resolved) {
+      release(branch);
+      return;
+    }
+    const proc = spawnProc("bash", [sessionScriptPath, name, branch], {
+      detached: true,
+      stdio: "ignore",
+      env: resolved.env,
+    });
+    proc.unref();
+    proc.once("error", (err) => console.error(`[review] new-session.sh for '${name}' failed: ${err}`));
+    proc.once("exit", (code) => {
+      if (code !== 0) console.error(`[review] new-session.sh for '${name}' exited ${code}`);
+    });
   } catch (err) {
-    console.error(`[review] could not prepare the session env for '${name}': ${err}`);
-    return;
+    console.error(`[review] could not start '${name}': ${err}`);
+    release(branch);
   }
-  if ("blocked" in resolved) return;
-  const proc = spawnProc("bash", [sessionScriptPath, name, branch], {
-    detached: true,
-    stdio: "ignore",
-    env: resolved.env,
-  });
-  proc.unref();
-  proc.once("error", (err) => console.error(`[review] new-session.sh for '${name}' failed: ${err}`));
-  proc.once("exit", (code) => {
-    if (code !== 0) console.error(`[review] new-session.sh for '${name}' exited ${code}`);
-  });
 }
 
 // The tmux session name for an AC continuation run. Keyed by issue number and

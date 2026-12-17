@@ -1,6 +1,8 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { envOr } from "./env.ts";
 
 export type Credential = {
   name: string;
@@ -164,4 +166,37 @@ export function writeSessionEnv(dir: string, name: string, env: Record<string, s
   writeFileSync(path, entries.map(([key, value]) => `export ${key}=${shellQuote(value)}\n`).join(""), { mode: 0o600 });
   chmodSync(path, 0o600);
   return path;
+}
+
+export function defaultSecretsPath(): string {
+  return envOr("YIMBOT_SECRETS_FILE", join(homedir(), ".config/yimbot/secrets.env"));
+}
+
+export function defaultEnvDir(): string {
+  return join(homedir(), ".config/yimbot/session-env");
+}
+
+// A manifest file that does not exist declares nothing. One that exists but does
+// not parse throws, so a typo blocks launches instead of silently skipping checks.
+export function loadManifestFile(path: string): Credential[] {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    return [];
+  }
+  return parseManifest(raw);
+}
+
+export function repoSlugFromRemote(remote: string): string {
+  const m = /[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\s*$/.exec(remote.trim());
+  return m ? `${m[1]}/${m[2]}` : "";
+}
+
+export function repoSlugOf(repoPath: string): string {
+  try {
+    return repoSlugFromRemote(execFileSync("git", ["-C", repoPath, "remote", "get-url", "origin"], { encoding: "utf8" }));
+  } catch {
+    return "";
+  }
 }

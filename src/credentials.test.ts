@@ -13,6 +13,7 @@ import {
   parseManifest,
   preflight,
   redact,
+  repoSlugFromRemote,
   writeSessionEnv,
 } from "./credentials.ts";
 
@@ -163,4 +164,11 @@ test("writeSessionEnv writes a 0600 file whose values round-trip through bash", 
 
 test("writeSessionEnv returns null for an empty env", () => {
   assert.equal(writeSessionEnv(mkdtempSync(join(tmpdir(), "creds-env-")), "eng-1", {}), null);
+});
+
+test("repoSlugFromRemote parses ssh and https remotes and rejects junk", () => {
+  assert.equal(repoSlugFromRemote("git@github.com:acme/api.git"), "acme/api");
+  assert.equal(repoSlugFromRemote("https://github.com/acme/api"), "acme/api");
+  assert.equal(repoSlugFromRemote("https://github.com/acme/api.git\n"), "acme/api");
+  assert.equal(repoSlugFromRemote("not a remote"), "");
 });

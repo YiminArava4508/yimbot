@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "./test-temp.ts";
 import { clearedStateNames } from "./blocked.ts";
@@ -47,6 +47,9 @@ import {
   type ReconcileDeps,
   resolveSessionForKey,
   detachedSessionEnv,
+  launchEnvFor,
+  launchSession,
+  spawnFixSession,
   returnKeyBindArgs,
   returnKeyUnbindArgs,
   sanitizeBranchToSession,
@@ -1900,4 +1903,92 @@ test("runMasterMergeStep swallows a throwing step so the claim step still runs",
     (m: string) => logs.push(m),
   );
   assert.deepEqual(logs, ["[master-merge] step failed: Error: state file unreadable"]);
+});
+
+const atlasCred = { name: "atlas", env: "ATLAS_TOKEN", check: "atlas whoami", hint: "add ATLAS_TOKEN" };
+
+function launchDeps(opts: { code: number; secrets?: string; manifest?: () => unknown[] }) {
+  const dir = tempDir("launch-env-");
+  const secretsPath = join(dir, "secrets.env");
+  writeFileSync(secretsPath, opts.secrets ?? "ATLAS_TOKEN=tok_abcdef\n", { mode: 0o600 });
+  const emitted: string[] = [];
+  const logs: string[] = [];
+  return {
+    envDir: join(dir, "session-env"),
+    deps: {
+      manifest: (opts.manifest ?? (() => [atlasCred])) as () => never,
+      repo: () => "acme/api",
+      secretsPath,
+      envDir: join(dir, "session-env"),
+      run: async () => ({ code: opts.code, output: "nope" }),
+      emitBlocked: (name: string) => emitted.push(name),
+      log: (m: string) => logs.push(m),
+    },
+    emitted,
+    logs,
+  };
+}
+
+test("launchEnvFor blocks on a failed check, emits once, and writes no env file", async () => {
+  const { deps, emitted, envDir, logs } = launchDeps({ code: 1 });
+  const result = await launchEnvFor("eng-1-x", { block: true }, deps);
+  assert.ok("blocked" in result);
+  assert.equal(result.blocked[0]!.name, "atlas");
+  assert.deepEqual(emitted, ["eng-1-x"]);
+  assert.equal(existsSync(envDir) ? readdirSync(envDir).length : 0, 0);
+  assert.ok(logs.some((l) => l.includes("atlas") && l.includes("add ATLAS_TOKEN")));
+  assert.ok(!logs.some((l) => l.includes("tok_abcdef")));
+});
+
+test("launchEnvFor passes: env carries SESSION_ENV_FILE and SESSION_DETACH", async () => {
+  const { deps } = launchDeps({ code: 0 });
+  const result = await launchEnvFor("eng-1-x", { block: true }, deps);
+  assert.ok("env" in result);
+  assert.equal(result.env.SESSION_DETACH, "1");
+  assert.ok(existsSync(result.env.SESSION_ENV_FILE!));
+});
+
+test("launchEnvFor with block false still injects env after a failed check", async () => {
+  const { deps, emitted } = launchDeps({ code: 1 });
+  const result = await launchEnvFor("eng-1-x", { block: false, extra: { SESSION_RESUME: "1" } }, deps);
+  assert.ok("env" in result);
+  assert.equal(result.env.SESSION_RESUME, "1");
+  assert.deepEqual(emitted, []);
+});
+
+test("launchEnvFor fails closed on a malformed manifest", async () => {
+  const { deps } = launchDeps({
+    code: 0,
+    manifest: () => {
+      throw new Error("bad manifest");
+    },
+  });
+  const result = await launchEnvFor("eng-1-x", { block: true }, deps);
+  assert.ok("blocked" in result);
+  assert.match(result.blocked[0]!.detail, /bad manifest/);
+});
+
+test("launchSession rejects without spawning when a credential is blocked", async () => {
+  let failed = false;
+  await assert.rejects(
+    launchSession("eng-1-x", () => {
+      failed = true;
+    }, async () => ({ blocked: [{ name: "atlas", env: "ATLAS_TOKEN", hint: "h", detail: "d" }] })),
+    /needs credential: atlas/,
+  );
+  assert.equal(failed, false);
+});
+
+test("spawnFixSession does not spawn when a credential is blocked", async () => {
+  let spawned = 0;
+  await spawnFixSession(
+    "pr-1-fix",
+    "feat/x",
+    async () => ({ blocked: [{ name: "atlas", env: "ATLAS_TOKEN", hint: "h", detail: "d" }] }),
+    (() => {
+      spawned++;
+      return { unref() {}, once() {} };
+    }) as never,
+  );
+  assert.equal(spawned, 0);
 });

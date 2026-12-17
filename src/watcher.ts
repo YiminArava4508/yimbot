@@ -87,7 +87,17 @@ import { hasOwnerPing, holdsOwnerFix, isReaped, OWNER_CONFIRM_LABEL, type OwnerC
 import { loadOwnerConfirmState, ownerConfirmStatePath, saveOwnerConfirmState } from "./owner-confirm-state.ts";
 import { buildOwnerReplyPrompt, parseOwnerReplyVerdict } from "./owner-reply.ts";
 import { runHeadless, withoutApiKey } from "./headless.ts";
-import { envOr } from "./env.ts";
+import { envOr, codebasePath } from "./env.ts";
+import {
+  type CheckRunner,
+  defaultEnvDir,
+  defaultSecretsPath,
+  loadManifestFile,
+  preflight,
+  type PreflightFailure,
+  repoSlugOf,
+  writeSessionEnv,
+} from "./credentials.ts";
 import { freshRefineState, refineOnce, type RefineDeps } from "./refine.ts";
 import { freshSelfImproveState, selfImproveOnce, type SelfImproveDeps } from "./self-improve.ts";
 import { SELF_IMPROVE_JOBS, type SelfImproveJob } from "./self-improve-jobs.ts";
@@ -1024,7 +1034,112 @@ export function tailBuffer(limit: number): { push: (chunk: string) => void; text
   };
 }
 
-export function launchSession(name: string, onFail?: (code: number | null) => void): Promise<void> {
+export type LaunchEnvResult = { env: NodeJS.ProcessEnv } | { blocked: PreflightFailure[] };
+export type LaunchEnvResolver = (name: string) => Promise<LaunchEnvResult>;
+
+export type LaunchEnvDeps = {
+  manifest: () => ReturnType<typeof loadManifestFile>;
+  repo: () => string;
+  secretsPath: string;
+  envDir: string;
+  run?: CheckRunner;
+  emitBlocked: (name: string) => void;
+  log: (msg: string) => void;
+};
+
+const CREDENTIAL_LOG_COOLDOWN_MS = 30 * 60 * 1000;
+const credentialLogged = new Map<string, number>();
+
+function defaultLaunchEnvDeps(): LaunchEnvDeps {
+  return {
+    manifest: () => loadManifestFile(new URL("../settings/credentials.json", import.meta.url).pathname),
+    repo: () => {
+      try {
+        return repoSlugOf(codebasePath());
+      } catch {
+        return "";
+      }
+    },
+    secretsPath: defaultSecretsPath(),
+    envDir: defaultEnvDir(),
+    emitBlocked: (name) => {
+      const { key, label } = deriveKey({ branch: name });
+      emitStatus({ kind: "needs_credential", key, label, title: titleFromBranch(name) });
+    },
+    log: (msg) => console.log(`[credentials] ${msg}`),
+  };
+}
+
+// Verify the repo's declared credentials, then build the env a session launch
+// runs with. A failed check blocks the launch when `block` is set (nothing is
+// written, so no secret file is left behind); otherwise the launch goes ahead
+// with whatever values exist. `announce: false` keeps the board row quiet for
+// launches (PR fixes) that have no ticket row of their own.
+export async function launchEnvFor(
+  name: string,
+  opts: { block: false; extra?: NodeJS.ProcessEnv },
+  deps?: Partial<LaunchEnvDeps>,
+): Promise<{ env: NodeJS.ProcessEnv }>;
+export async function launchEnvFor(
+  name: string,
+  opts: { block: boolean; announce?: boolean; extra?: NodeJS.ProcessEnv },
+  deps?: Partial<LaunchEnvDeps>,
+): Promise<LaunchEnvResult>;
+export async function launchEnvFor(
+  name: string,
+  opts: { block: boolean; announce?: boolean; extra?: NodeJS.ProcessEnv },
+  overrides: Partial<LaunchEnvDeps> = {},
+): Promise<LaunchEnvResult> {
+  const deps = { ...defaultLaunchEnvDeps(), ...overrides };
+  let failures: PreflightFailure[];
+  let values: Record<string, string> = {};
+  try {
+    const result = await preflight({
+      manifest: deps.manifest(),
+      repo: deps.repo(),
+      secretsPath: deps.secretsPath,
+      run: deps.run,
+    });
+    failures = result.failures;
+    values = result.env;
+  } catch (err) {
+    failures = [{ name: "credentials manifest", env: "", hint: "fix settings/credentials.json", detail: String(err) }];
+  }
+
+  if (failures.length > 0) {
+    const names = failures.map((f) => f.name).join(", ");
+    const logKey = `${name}:${names}`;
+    const last = credentialLogged.get(logKey) ?? 0;
+    if (Date.now() - last >= CREDENTIAL_LOG_COOLDOWN_MS) {
+      credentialLogged.set(logKey, Date.now());
+      for (const f of failures) deps.log(`${name} needs credential ${f.name}: ${f.hint} (${f.detail})`);
+    }
+    if (opts.block) {
+      if (opts.announce !== false) deps.emitBlocked(name);
+      return { blocked: failures };
+    }
+  }
+
+  const extra = opts.extra ?? {};
+  try {
+    const file = writeSessionEnv(deps.envDir, name, values);
+    return { env: detachedSessionEnv(process.env, file ? { ...extra, SESSION_ENV_FILE: file } : extra) };
+  } catch (err) {
+    if (opts.block) throw err;
+    deps.log(`could not write session env for ${name}: ${err}`);
+    return { env: detachedSessionEnv(process.env, extra) };
+  }
+}
+
+export async function launchSession(
+  name: string,
+  onFail?: (code: number | null) => void,
+  resolveEnv: LaunchEnvResolver = (n) => launchEnvFor(n, { block: true }),
+): Promise<void> {
+  const resolved = await resolveEnv(name);
+  if ("blocked" in resolved) {
+    throw new Error(`needs credential: ${resolved.blocked.map((f) => f.name).join(", ")}`);
+  }
   // Piped rather than ignored: a non-zero exit used to report only its code, so
   // why the script died (a missing seed skill, a git worktree add that failed)
   // was unrecoverable from daemon.log. Both streams feed one tail because the
@@ -1032,7 +1147,7 @@ export function launchSession(name: string, onFail?: (code: number | null) => vo
   const proc = spawn("bash", [sessionScriptPath, name], {
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: detachedSessionEnv(process.env),
+    env: resolved.env,
   });
   proc.unref();
   const tail = tailBuffer(LAUNCH_LOG_TAIL);
@@ -1069,15 +1184,13 @@ export function launchSession(name: string, onFail?: (code: number | null) => vo
 // heartbeat retries (nothing was created, so the guard won't block).
 export function reattachSession(branch: string): void {
   console.log(`[reattach] re-coupling session to worktree '${branch}' (resume)`);
-  const proc = spawn("bash", [sessionScriptPath, branch], {
-    detached: true,
-    stdio: "ignore",
-    env: detachedSessionEnv(process.env, { SESSION_RESUME: "1" }),
-  });
-  proc.unref();
-  proc.once("error", (err) => console.error(`[reattach] new-session.sh for '${branch}' failed: ${err}`));
-  proc.once("exit", (code) => {
-    if (code !== 0) console.error(`[reattach] new-session.sh for '${branch}' exited ${code}`);
+  void launchEnvFor(branch, { block: false, extra: { SESSION_RESUME: "1" } }).then(({ env }) => {
+    const proc = spawn("bash", [sessionScriptPath, branch], { detached: true, stdio: "ignore", env });
+    proc.unref();
+    proc.once("error", (err) => console.error(`[reattach] new-session.sh for '${branch}' failed: ${err}`));
+    proc.once("exit", (code) => {
+      if (code !== 0) console.error(`[reattach] new-session.sh for '${branch}' exited ${code}`);
+    });
   });
 }
 
@@ -1086,11 +1199,24 @@ export function reattachSession(branch: string): void {
 // adds the fix as a window there; otherwise it falls back to a standalone
 // pr-<n>-fix session. Detached and fire-and-forget — a spawn failure is logged,
 // and the next heartbeat retries (nothing was created, so the guard won't block).
-export function spawnFixSession(name: string, branch: string): void {
-  const proc = spawn("bash", [sessionScriptPath, name, branch], {
+export async function spawnFixSession(
+  name: string,
+  branch: string,
+  resolveEnv: LaunchEnvResolver = (n) => launchEnvFor(n, { block: true, announce: false }),
+  spawnProc: typeof spawn = spawn,
+): Promise<void> {
+  let resolved: LaunchEnvResult;
+  try {
+    resolved = await resolveEnv(name);
+  } catch (err) {
+    console.error(`[review] could not prepare the session env for '${name}': ${err}`);
+    return;
+  }
+  if ("blocked" in resolved) return;
+  const proc = spawnProc("bash", [sessionScriptPath, name, branch], {
     detached: true,
     stdio: "ignore",
-    env: detachedSessionEnv(process.env),
+    env: resolved.env,
   });
   proc.unref();
   proc.once("error", (err) => console.error(`[review] new-session.sh for '${name}' failed: ${err}`));
@@ -1110,15 +1236,13 @@ export function continuationSessionName(issueNumber: string, round: number): str
 // pickup-ticket skill scoped by the issue's open ACs.
 export function spawnContinuationSession(issueNumber: string, round: number): void {
   const name = continuationSessionName(issueNumber, round);
-  const proc = spawn("bash", [sessionScriptPath, name], {
-    detached: true,
-    stdio: "ignore",
-    env: detachedSessionEnv(process.env),
-  });
-  proc.unref();
-  proc.once("error", (err) => console.error(`[advance] new-session.sh for '${name}' failed: ${err}`));
-  proc.once("exit", (code) => {
-    if (code !== 0) console.error(`[advance] new-session.sh for '${name}' exited ${code}`);
+  void launchEnvFor(name, { block: false }).then(({ env }) => {
+    const proc = spawn("bash", [sessionScriptPath, name], { detached: true, stdio: "ignore", env });
+    proc.unref();
+    proc.once("error", (err) => console.error(`[advance] new-session.sh for '${name}' failed: ${err}`));
+    proc.once("exit", (code) => {
+      if (code !== 0) console.error(`[advance] new-session.sh for '${name}' exited ${code}`);
+    });
   });
 }
 
@@ -1764,10 +1888,10 @@ export function startWatcher(config: WatcherConfig): () => void {
       ),
     listSessions: listTmuxSessions,
     listWorktrees: listWorktreeDirs,
-    launch: (name, issue) => {
+    launch: async (name, issue) => {
+      await launchSession(name, () => releaseLaunch(deployState, issue.id, issue.identifier, log));
       const { key, label } = deriveKey({ branch: name });
       emitEvent({ kind: "task_started", key, label, title: titleFromBranch(name) });
-      return launchSession(name, () => releaseLaunch(deployState, issue.id, issue.identifier, log));
     },
     reportTracker: (issue) => reportLinearTrackerRow(issue, { currentStatus, emitStatus }),
     saveTrackers: saveTrackerState,

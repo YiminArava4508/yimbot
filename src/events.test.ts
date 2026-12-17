@@ -1538,3 +1538,7 @@ test("master merge kinds carry no status and leave the fold alone", () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].status, "working");
 });
+
+test("statusFor maps needs_credential to a non-terminal status", () => {
+  assert.deepEqual(statusFor("needs_credential"), { status: "needs credential", terminal: false });
+});

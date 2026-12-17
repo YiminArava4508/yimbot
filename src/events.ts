@@ -14,6 +14,7 @@ export type EventKind =
   | "owner_fix_started"
   | "awaiting_owner"
   | "env_reaped"
+  | "needs_credential"
   | "blocked_waiting"
   | "queue_held"
   | "fix_ended"
@@ -182,6 +183,7 @@ const STATUS: Partial<Record<EventKind, { status: string; terminal: boolean }>> 
   owner_fix_started: { status: "addressing owner feedback", terminal: false },
   awaiting_owner: { status: "awaiting owner", terminal: false },
   env_reaped: { status: "env reaped, retrying", terminal: false },
+  needs_credential: { status: "needs credential", terminal: false },
   // The queue blocked the PR only because of siblings queued ahead of it; the
   // daemon holds it until they land, then re-queues it. No session involved.
   blocked_waiting: { status: "waiting on queue", terminal: false },

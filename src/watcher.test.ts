@@ -49,6 +49,7 @@ import {
   detachedSessionEnv,
   assertCredentialsOk,
   launchEnvFor,
+  currentCredentialBlock,
   refreshCredentialGate,
   resetCredentialGate,
   launchSession,
@@ -2070,4 +2071,22 @@ test("resetCredentialGate makes the next refresh re-run the preflight inside the
   resetCredentialGate();
   await refreshCredentialGate({ ...deps, run }, () => now + 1_000);
   assert.equal(runs, 2);
+});
+
+test("a preflight already running when the gate is reset does not repopulate it", async () => {
+  const { deps } = launchDeps({ code: 1 });
+  resetCredentialGate();
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  const slow = async () => {
+    await held;
+    return { code: 1, output: "nope" };
+  };
+  const pending = refreshCredentialGate({ ...deps, run: slow }, () => 9_000_000);
+  resetCredentialGate();
+  release();
+  await pending;
+  assert.deepEqual(currentCredentialBlock(), []);
 });

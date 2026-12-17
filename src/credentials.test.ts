@@ -281,3 +281,26 @@ test("credentialRows reports nothing set when the store is looser than 0600", ()
   const path = storeFile("ATLAS_TOKEN=tok\n", 0o644);
   assert.equal(credentialRows(manifest, "c/d", path)[0].set, false);
 });
+
+test("upsertSecret strips one pair of wrapping quotes so the value reads back as pasted", () => {
+  const path = storeFile("", 0o600);
+  upsertSecret(path, "ATLAS_TOKEN", '"tok-123"');
+  assert.equal(loadSecrets(path).values.ATLAS_TOKEN, "tok-123");
+});
+
+test("upsertSecret replaces every line for the key, including spaced ones", () => {
+  const path = storeFile("ATLAS_TOKEN = old\nOTHER=keep\nATLAS_TOKEN=older\n", 0o600);
+  upsertSecret(path, "ATLAS_TOKEN", "fresh");
+  assert.equal(readFileSync(path, "utf8"), "ATLAS_TOKEN=fresh\nOTHER=keep\n");
+});
+
+test("upsertSecret leaves no stale temp file with loose permissions behind", () => {
+  const dir = mkdtempSync(join(tmpdir(), "creds-"));
+  const path = join(dir, "secrets.env");
+  const stale = `${path}.${process.pid}.tmp`;
+  writeFileSync(stale, "junk");
+  chmodSync(stale, 0o644);
+  upsertSecret(path, "ATLAS_TOKEN", "tok-123");
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(existsSync(stale), false);
+});

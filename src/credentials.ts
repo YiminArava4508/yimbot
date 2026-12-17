@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,12 +69,13 @@ export function upsertSecret(path: string, env: string, value: string): void {
   const lines = existsSync(path) ? readFileSync(path, "utf8").split("\n") : [];
   while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   const entry = `${env}=${clean}`;
-  const at = lines.findIndex((l) => l.trim().startsWith(`${env}=`));
-  if (at >= 0) lines[at] = entry;
-  else lines.push(entry);
+  const isKey = (l: string) => l.trim().split("=")[0]?.trim() === env && l.includes("=");
+  const at = lines.findIndex(isKey);
+  const next = at < 0 ? [...lines, entry] : lines.flatMap((l, i) => (i === at ? [entry] : isKey(l) ? [] : [l]));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${lines.join("\n")}\n`, { mode: 0o600 });
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, `${next.join("\n")}\n`, { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, path);
 }

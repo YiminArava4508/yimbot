@@ -1082,6 +1082,7 @@ function defaultLaunchEnvDeps(): LaunchEnvDeps {
 
 const CREDENTIAL_GATE_TTL_MS = 60_000;
 let credentialGate: { key: string; at: number; result: PreflightResult } | null = null;
+let credentialGateEpoch = 0;
 
 // One preflight per TTL window, shared by the claim step, the launch paths and
 // the fix spawners, so a blocked credential costs one check per minute rather
@@ -1096,6 +1097,7 @@ export async function refreshCredentialGate(
   if (credentialGate && credentialGate.key === key && now() - credentialGate.at < CREDENTIAL_GATE_TTL_MS) {
     return credentialGate.result;
   }
+  const epoch = credentialGateEpoch;
   let result: PreflightResult;
   try {
     result = await preflight({ manifest: deps.manifest(), repo, secretsPath: deps.secretsPath, run: deps.run });
@@ -1106,11 +1108,12 @@ export async function refreshCredentialGate(
       failures: [{ name: "credentials manifest", env: "", hint: "fix settings/credentials.json", detail: String(err) }],
     };
   }
-  credentialGate = { key, at: now(), result };
+  if (epoch === credentialGateEpoch) credentialGate = { key, at: now(), result };
   return result;
 }
 
 export function resetCredentialGate(): void {
+  credentialGateEpoch++;
   credentialGate = null;
 }
 

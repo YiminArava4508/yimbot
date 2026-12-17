@@ -50,6 +50,7 @@ import {
   assertCredentialsOk,
   launchEnvFor,
   refreshCredentialGate,
+  resetCredentialGate,
   launchSession,
   spawnFixSession,
   returnKeyBindArgs,
@@ -2054,5 +2055,19 @@ test("refreshCredentialGate runs the preflight once per TTL window and exposes t
   assert.equal(runs, 1);
   assert.equal(first.failures[0]!.name, "atlas");
   await refreshCredentialGate({ ...deps, run }, () => now + 61_000);
+  assert.equal(runs, 2);
+});
+
+test("resetCredentialGate makes the next refresh re-run the preflight inside the TTL", async () => {
+  const { deps } = launchDeps({ code: 1 });
+  let runs = 0;
+  const run = async () => {
+    runs++;
+    return { code: 1, output: "nope" };
+  };
+  const now = 5_000_000;
+  await refreshCredentialGate({ ...deps, run }, () => now);
+  resetCredentialGate();
+  await refreshCredentialGate({ ...deps, run }, () => now + 1_000);
   assert.equal(runs, 2);
 });

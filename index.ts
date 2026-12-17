@@ -18,6 +18,8 @@ import { runSetup, configToEnvRecord } from "./src/setup.ts";
 import { needsSetup, setupMode } from "./src/setup-core.ts";
 import { linearSettingsDeps, reconfigureFinish, runTuiSetup, setupDeps, shouldRunCliSetup } from "./src/setup-boot.ts";
 import { startDaemon } from "./src/daemon.ts";
+import { defaultManifestPath, defaultSecretsPath, loadManifestFile, repoSlugOf } from "./src/credentials.ts";
+import { makeCredentialsDeps } from "./src/tui-credentials.ts";
 import { bootNotice, returnKey, runTui, type TuiHandle } from "./src/tui.ts";
 import { fetchCycleBoard } from "./src/linear-api.ts";
 import { yimbotRepoRoot } from "./src/self-improve-host.ts";
@@ -42,6 +44,7 @@ import {
   liveTrackerKeys,
   liveWorktreeKeys,
   manuallyLiveKeys,
+  resetCredentialGate,
   resolveSessionForKey,
   switchToSession,
   unbindReturnKey,
@@ -273,6 +276,13 @@ if (process.stdout.isTTY) {
     onToggleMode: toggleMode,
     settings,
     setupDeps: () => setupDeps(reconfigureFinish),
+    credentialsDeps: () =>
+      makeCredentialsDeps({
+        manifest: () => loadManifestFile(defaultManifestPath()),
+        repo: () => repoSlugOf(currentCodebasePath()),
+        secretsPath: defaultSecretsPath(),
+        onSaved: resetCredentialGate,
+      }),
     reviewDeps,
     fetchBoard: () => fetchCycleBoard(apiKey(), configFromEnv(process.env).teamName),
     orderDeps: {

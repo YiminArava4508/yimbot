@@ -731,6 +731,7 @@ a registry key). Declare each one in `settings/credentials.json`:
 - **Preflight:** before a ticket or PR-fix session launches, each `check` runs (15s timeout, no TTY). Any failure blocks the launch; the ticket stays in Todo with a `needs credential` status and the daemon log names the credential and its hint.
 - **Injection:** the declared vars reach the Claude session only, through a per-launch file the pane sources and deletes. Values never appear in logs, events or the typed command.
 - **Scope:** add `"repos": ["owner/name"]` to an entry to apply it to one repo only.
+- **Board:** press `c` to set a missing value. It prompts with hidden input and writes the secrets file at mode 0600; the check runs at the next launch.
 
 Then it authenticates your Linear API key, lets you pick your team and workflow
 states from the real Linear data (the configure step is the settings screen),

@@ -1110,6 +1110,10 @@ export async function refreshCredentialGate(
   return result;
 }
 
+export function resetCredentialGate(): void {
+  credentialGate = null;
+}
+
 export function currentCredentialBlock(): PreflightFailure[] {
   return credentialGate?.result.failures ?? [];
 }

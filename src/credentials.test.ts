@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import {
   applicable,
   type CheckRunner,
   credentialProblems,
+  credentialRows,
   type Credential,
   defaultCheckRunner,
   defaultManifestPath,
@@ -17,6 +18,7 @@ import {
   preflight,
   redact,
   repoSlugFromRemote,
+  upsertSecret,
   writeSessionEnv,
 } from "./credentials.ts";
 
@@ -212,4 +214,70 @@ test("the shipped manifest resolves to a real file and keeps atlas login out of 
   assert.ok(atlas);
   assert.match(atlas.check, /mktemp/);
   assert.match(atlas.check, /HOME="\$[a-z_]+"/);
+});
+
+test("upsertSecret creates the store and its directory at 0600", () => {
+  const dir = mkdtempSync(join(tmpdir(), "creds-"));
+  const path = join(dir, "nested", "secrets.env");
+  upsertSecret(path, "ATLAS_TOKEN", "tok-123");
+  assert.equal(readFileSync(path, "utf8"), "ATLAS_TOKEN=tok-123\n");
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(statSync(join(dir, "nested")).mode & 0o777, 0o700);
+});
+
+test("upsertSecret replaces an existing key and keeps other lines", () => {
+  const path = storeFile("# mine\nOTHER=keep\nATLAS_TOKEN=old\n", 0o600);
+  upsertSecret(path, "ATLAS_TOKEN", "new-value");
+  assert.equal(readFileSync(path, "utf8"), "# mine\nOTHER=keep\nATLAS_TOKEN=new-value\n");
+});
+
+test("upsertSecret appends a new key after a file with no trailing newline", () => {
+  const path = storeFile("OTHER=keep", 0o600);
+  upsertSecret(path, "ATLAS_TOKEN", "tok-123");
+  assert.deepEqual(loadSecrets(path).values, { OTHER: "keep", ATLAS_TOKEN: "tok-123" });
+});
+
+test("upsertSecret tightens a looser store to 0600", () => {
+  const path = storeFile("OTHER=keep\n", 0o644);
+  upsertSecret(path, "ATLAS_TOKEN", "tok-123");
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(loadSecrets(path).error, undefined);
+});
+
+test("upsertSecret trims the value and rejects empty, multiline and bad names", () => {
+  const path = storeFile("", 0o600);
+  upsertSecret(path, "ATLAS_TOKEN", "  tok-123  ");
+  assert.equal(loadSecrets(path).values.ATLAS_TOKEN, "tok-123");
+  assert.throws(() => upsertSecret(path, "ATLAS_TOKEN", "   "), /empty/);
+  assert.throws(() => upsertSecret(path, "ATLAS_TOKEN", "a\nB=c"), /newline/);
+  assert.throws(() => upsertSecret(path, "bad name", "x"), /name/);
+});
+
+test("upsertSecret never puts the value in an error message", () => {
+  const path = storeFile("", 0o600);
+  try {
+    upsertSecret(path, "bad name", "s3cret-value");
+    assert.fail("expected a throw");
+  } catch (err) {
+    assert.doesNotMatch(String(err), /s3cret-value/);
+  }
+});
+
+test("credentialRows lists applicable entries with whether a value is stored", () => {
+  const manifest: Credential[] = [
+    { name: "atlas", env: "ATLAS_TOKEN", check: "true", hint: "h1" },
+    { name: "posthog", env: "POSTHOG_KEY", check: "true", hint: "h2" },
+    { name: "other", env: "OTHER_TOKEN", check: "true", hint: "h3", repos: ["a/b"] },
+  ];
+  const path = storeFile("ATLAS_TOKEN=tok\n", 0o600);
+  assert.deepEqual(credentialRows(manifest, "c/d", path), [
+    { name: "atlas", env: "ATLAS_TOKEN", hint: "h1", set: true },
+    { name: "posthog", env: "POSTHOG_KEY", hint: "h2", set: false },
+  ]);
+});
+
+test("credentialRows reports nothing set when the store is looser than 0600", () => {
+  const manifest: Credential[] = [{ name: "atlas", env: "ATLAS_TOKEN", check: "true", hint: "h" }];
+  const path = storeFile("ATLAS_TOKEN=tok\n", 0o644);
+  assert.equal(credentialRows(manifest, "c/d", path)[0].set, false);
 });

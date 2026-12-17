@@ -314,4 +314,11 @@ assert_eq "$(cat "$MCP_TMP/.claude/settings.local.json")" "{not json" "never clo
 assert_eq "$(reject_unapproved_mcp_servers /no/such/dir; echo "rc=$?")" "rc=0" "a checkout without .mcp.json is a no-op"
 rm -rf "$MCP_TMP" "$MCP_HOME"
 
+# Credentials: a per-launch env file is sourced inside the pane, then deleted, so
+# secret values never appear in the typed command.
+assert_eq "$(SESSION_ENV_FILE=/tmp/x.env build_claude_cmd | grep -c "^set -a; . '/tmp/x.env'; set +a; rm -f '/tmp/x.env'; ")" "1" "sources and removes the session env file"
+assert_eq "$(unset SESSION_ENV_FILE; build_claude_cmd | grep -c 'set -a')" "0" "no env prefix when SESSION_ENV_FILE is unset"
+assert_eq "$(SESSION_ENV_FILE="/tmp/a b/x.env" build_claude_cmd | grep -c "set -a; . '/tmp/a b/x.env'; ")" "1" "quotes an env file path with spaces"
+assert_eq "$(SESSION_ENV_FILE=/tmp/x.env ATLAS_TOKEN=tok_secret build_claude_cmd | grep -c tok_secret)" "0" "never embeds a secret value"
+
 if [ "$fail" -eq 0 ]; then echo "PASS: new-session.sh helper tests"; else exit 1; fi

@@ -718,6 +718,20 @@ The wizard begins with a two-tier prerequisite pre-flight:
   read and write tickets through `~/get-ticket.sh`, `~/comment-ticket.sh` and
   `~/move-ticket.sh`, which use the daemon's `LINEAR_API_KEY`.
 
+### Credentials
+
+Repos often need a login the bot cannot do itself (a migration tool's cloud token,
+a registry key). Declare each one in `settings/credentials.json`:
+
+```json
+[{ "name": "atlas", "env": "ATLAS_TOKEN", "check": "d=$(mktemp -d) && HOME=\"$d\" ATLAS_NO_UPDATE_NOTIFIER=1 atlas login --token \"$ATLAS_TOKEN\" >/dev/null; rc=$?; rm -rf \"$d\"; exit $rc", "hint": "Add ATLAS_TOKEN=<token> to ~/.config/yimbot/secrets.env and chmod 600 the file" }]
+```
+
+- **Values:** `KEY=value` lines in `~/.config/yimbot/secrets.env` (override with `YIMBOT_SECRETS_FILE`). The file must be mode 0600 or yimbot refuses to read it.
+- **Preflight:** before a ticket or PR-fix session launches, each `check` runs (15s timeout, no TTY). Any failure blocks the launch; the ticket stays in Todo with a `needs credential` status and the daemon log names the credential and its hint.
+- **Injection:** the declared vars reach the Claude session only, through a per-launch file the pane sources and deletes. Values never appear in logs, events or the typed command.
+- **Scope:** add `"repos": ["owner/name"]` to an entry to apply it to one repo only.
+
 Then it authenticates your Linear API key, lets you pick your team and workflow
 states from the real Linear data (the configure step is the settings screen),
 validates the codebase path is a git repo, links the helper scripts into `~/`,

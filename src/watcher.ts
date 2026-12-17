@@ -87,7 +87,19 @@ import { hasOwnerPing, holdsOwnerFix, isReaped, OWNER_CONFIRM_LABEL, type OwnerC
 import { loadOwnerConfirmState, ownerConfirmStatePath, saveOwnerConfirmState } from "./owner-confirm-state.ts";
 import { buildOwnerReplyPrompt, parseOwnerReplyVerdict } from "./owner-reply.ts";
 import { runHeadless, withoutApiKey } from "./headless.ts";
-import { envOr } from "./env.ts";
+import { envOr, codebasePath } from "./env.ts";
+import {
+  type CheckRunner,
+  defaultEnvDir,
+  defaultManifestPath,
+  defaultSecretsPath,
+  loadManifestFile,
+  preflight,
+  type PreflightFailure,
+  type PreflightResult,
+  repoSlugOf,
+  writeSessionEnv,
+} from "./credentials.ts";
 import { freshRefineState, refineOnce, type RefineDeps } from "./refine.ts";
 import { freshSelfImproveState, selfImproveOnce, type SelfImproveDeps } from "./self-improve.ts";
 import { SELF_IMPROVE_JOBS, type SelfImproveJob } from "./self-improve-jobs.ts";
@@ -503,6 +515,9 @@ export type DependencyScanDeps = {
 };
 
 export type ClaimDeps = {
+  // Credentials a launch would be blocked on; claiming holds while any are listed,
+  // so tickets stay in Todo instead of idling In Progress with no session.
+  credentialsBlocked?: () => PreflightFailure[];
   // Whether the autonomous claim step is enabled at all.
   autoClaim: boolean;
   // Label names that disqualify a ticket from being claimed.
@@ -667,6 +682,11 @@ function splitInFlight(todo: CycleTodoIssue, cleared: Set<string>, isTracker?: (
 // happens on a manual backward move; the normal forward flow is unaffected.
 export async function claimOnce(state: ClaimState, deps: ClaimDeps): Promise<void> {
   if (!deps.autoClaim) return;
+  const blocked = deps.credentialsBlocked?.() ?? [];
+  if (blocked.length > 0) {
+    deps.log(`holding claims: needs credential ${blocked.map((f) => f.name).join(", ")}`);
+    return;
+  }
 
   let slots: number;
   try {
@@ -1024,7 +1044,140 @@ export function tailBuffer(limit: number): { push: (chunk: string) => void; text
   };
 }
 
-export function launchSession(name: string, onFail?: (code: number | null) => void): Promise<void> {
+export type LaunchEnvResult = { env: NodeJS.ProcessEnv } | { blocked: PreflightFailure[] };
+export type LaunchEnvResolver = (name: string) => Promise<LaunchEnvResult>;
+
+export type LaunchEnvDeps = {
+  manifest: () => ReturnType<typeof loadManifestFile>;
+  repo: () => string;
+  secretsPath: string;
+  envDir: string;
+  run?: CheckRunner;
+  emitBlocked: (name: string) => void;
+  log: (msg: string) => void;
+};
+
+const CREDENTIAL_LOG_COOLDOWN_MS = 30 * 60 * 1000;
+const credentialLogged = new Map<string, number>();
+
+function defaultLaunchEnvDeps(): LaunchEnvDeps {
+  return {
+    manifest: () => loadManifestFile(defaultManifestPath()),
+    repo: () => {
+      try {
+        return repoSlugOf(codebasePath());
+      } catch {
+        return "";
+      }
+    },
+    secretsPath: defaultSecretsPath(),
+    envDir: defaultEnvDir(),
+    emitBlocked: (name) => {
+      const { key, label } = deriveKey({ branch: name });
+      emitStatus({ kind: "needs_credential", key, label, title: titleFromBranch(name) });
+    },
+    log: (msg) => console.log(`[credentials] ${msg}`),
+  };
+}
+
+const CREDENTIAL_GATE_TTL_MS = 60_000;
+let credentialGate: { key: string; at: number; result: PreflightResult } | null = null;
+
+// One preflight per TTL window, shared by the claim step, the launch paths and
+// the fix spawners, so a blocked credential costs one check per minute rather
+// than one per ticket per heartbeat. A manifest that cannot be read blocks.
+export async function refreshCredentialGate(
+  overrides: Partial<LaunchEnvDeps> = {},
+  now: () => number = Date.now,
+): Promise<PreflightResult> {
+  const deps = { ...defaultLaunchEnvDeps(), ...overrides };
+  const repo = deps.repo();
+  const key = `${deps.secretsPath}|${repo}`;
+  if (credentialGate && credentialGate.key === key && now() - credentialGate.at < CREDENTIAL_GATE_TTL_MS) {
+    return credentialGate.result;
+  }
+  let result: PreflightResult;
+  try {
+    result = await preflight({ manifest: deps.manifest(), repo, secretsPath: deps.secretsPath, run: deps.run });
+  } catch (err) {
+    result = {
+      ok: false,
+      env: {},
+      failures: [{ name: "credentials manifest", env: "", hint: "fix settings/credentials.json", detail: String(err) }],
+    };
+  }
+  credentialGate = { key, at: now(), result };
+  return result;
+}
+
+export function currentCredentialBlock(): PreflightFailure[] {
+  return credentialGate?.result.failures ?? [];
+}
+
+// Thrown by the fix spawners before they emit events or lock a worktree, so the
+// caller's own try/catch skips its "handled" latch and retries next heartbeat.
+export function assertCredentialsOk(blocked: () => PreflightFailure[] = currentCredentialBlock): void {
+  const failures = blocked();
+  if (failures.length > 0) throw new Error(`needs credential: ${failures.map((f) => f.name).join(", ")}`);
+}
+
+// Verify the repo's declared credentials, then build the env a session launch
+// runs with. A failed check blocks the launch when `block` is set (nothing is
+// written, so no secret file is left behind); otherwise the launch goes ahead
+// with whatever values exist. `announce: false` keeps the board row quiet for
+// launches (PR fixes) that have no ticket row of their own.
+export async function launchEnvFor(
+  name: string,
+  opts: { block: false; extra?: NodeJS.ProcessEnv },
+  deps?: Partial<LaunchEnvDeps>,
+): Promise<{ env: NodeJS.ProcessEnv }>;
+export async function launchEnvFor(
+  name: string,
+  opts: { block: boolean; announce?: boolean; extra?: NodeJS.ProcessEnv },
+  deps?: Partial<LaunchEnvDeps>,
+): Promise<LaunchEnvResult>;
+export async function launchEnvFor(
+  name: string,
+  opts: { block: boolean; announce?: boolean; extra?: NodeJS.ProcessEnv },
+  overrides: Partial<LaunchEnvDeps> = {},
+): Promise<LaunchEnvResult> {
+  const deps = { ...defaultLaunchEnvDeps(), ...overrides };
+  const { failures, env: values } = await refreshCredentialGate(deps);
+
+  if (failures.length > 0) {
+    const names = failures.map((f) => f.name).join(", ");
+    const logKey = `${name}:${names}`;
+    const last = credentialLogged.get(logKey) ?? 0;
+    if (Date.now() - last >= CREDENTIAL_LOG_COOLDOWN_MS) {
+      credentialLogged.set(logKey, Date.now());
+      for (const f of failures) deps.log(`${name} needs credential ${f.name}: ${f.hint} (${f.detail})`);
+    }
+    if (opts.block) {
+      if (opts.announce !== false) deps.emitBlocked(name);
+      return { blocked: failures };
+    }
+  }
+
+  const extra = opts.extra ?? {};
+  try {
+    const file = writeSessionEnv(deps.envDir, name, values);
+    return { env: detachedSessionEnv(process.env, file ? { ...extra, SESSION_ENV_FILE: file } : extra) };
+  } catch (err) {
+    if (opts.block) throw err;
+    deps.log(`could not write session env for ${name}: ${err}`);
+    return { env: detachedSessionEnv(process.env, extra) };
+  }
+}
+
+export async function launchSession(
+  name: string,
+  onFail?: (code: number | null) => void,
+  resolveEnv: LaunchEnvResolver = (n) => launchEnvFor(n, { block: true }),
+): Promise<void> {
+  const resolved = await resolveEnv(name);
+  if ("blocked" in resolved) {
+    throw new Error(`needs credential: ${resolved.blocked.map((f) => f.name).join(", ")}`);
+  }
   // Piped rather than ignored: a non-zero exit used to report only its code, so
   // why the script died (a missing seed skill, a git worktree add that failed)
   // was unrecoverable from daemon.log. Both streams feed one tail because the
@@ -1032,7 +1185,7 @@ export function launchSession(name: string, onFail?: (code: number | null) => vo
   const proc = spawn("bash", [sessionScriptPath, name], {
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: detachedSessionEnv(process.env),
+    env: resolved.env,
   });
   proc.unref();
   const tail = tailBuffer(LAUNCH_LOG_TAIL);
@@ -1069,15 +1222,13 @@ export function launchSession(name: string, onFail?: (code: number | null) => vo
 // heartbeat retries (nothing was created, so the guard won't block).
 export function reattachSession(branch: string): void {
   console.log(`[reattach] re-coupling session to worktree '${branch}' (resume)`);
-  const proc = spawn("bash", [sessionScriptPath, branch], {
-    detached: true,
-    stdio: "ignore",
-    env: detachedSessionEnv(process.env, { SESSION_RESUME: "1" }),
-  });
-  proc.unref();
-  proc.once("error", (err) => console.error(`[reattach] new-session.sh for '${branch}' failed: ${err}`));
-  proc.once("exit", (code) => {
-    if (code !== 0) console.error(`[reattach] new-session.sh for '${branch}' exited ${code}`);
+  void launchEnvFor(branch, { block: false, extra: { SESSION_RESUME: "1" } }).then(({ env }) => {
+    const proc = spawn("bash", [sessionScriptPath, branch], { detached: true, stdio: "ignore", env });
+    proc.unref();
+    proc.once("error", (err) => console.error(`[reattach] new-session.sh for '${branch}' failed: ${err}`));
+    proc.once("exit", (code) => {
+      if (code !== 0) console.error(`[reattach] new-session.sh for '${branch}' exited ${code}`);
+    });
   });
 }
 
@@ -1086,17 +1237,33 @@ export function reattachSession(branch: string): void {
 // adds the fix as a window there; otherwise it falls back to a standalone
 // pr-<n>-fix session. Detached and fire-and-forget — a spawn failure is logged,
 // and the next heartbeat retries (nothing was created, so the guard won't block).
-export function spawnFixSession(name: string, branch: string): void {
-  const proc = spawn("bash", [sessionScriptPath, name, branch], {
-    detached: true,
-    stdio: "ignore",
-    env: detachedSessionEnv(process.env),
-  });
-  proc.unref();
-  proc.once("error", (err) => console.error(`[review] new-session.sh for '${name}' failed: ${err}`));
-  proc.once("exit", (code) => {
-    if (code !== 0) console.error(`[review] new-session.sh for '${name}' exited ${code}`);
-  });
+export async function spawnFixSession(
+  name: string,
+  branch: string,
+  resolveEnv: LaunchEnvResolver = (n) => launchEnvFor(n, { block: true, announce: false }),
+  spawnProc: typeof spawn = spawn,
+  release: (branch: string) => void = unlockFromFixer,
+): Promise<void> {
+  try {
+    const resolved = await resolveEnv(name);
+    if ("blocked" in resolved) {
+      release(branch);
+      return;
+    }
+    const proc = spawnProc("bash", [sessionScriptPath, name, branch], {
+      detached: true,
+      stdio: "ignore",
+      env: resolved.env,
+    });
+    proc.unref();
+    proc.once("error", (err) => console.error(`[review] new-session.sh for '${name}' failed: ${err}`));
+    proc.once("exit", (code) => {
+      if (code !== 0) console.error(`[review] new-session.sh for '${name}' exited ${code}`);
+    });
+  } catch (err) {
+    console.error(`[review] could not start '${name}': ${err}`);
+    release(branch);
+  }
 }
 
 // The tmux session name for an AC continuation run. Keyed by issue number and
@@ -1110,15 +1277,13 @@ export function continuationSessionName(issueNumber: string, round: number): str
 // pickup-ticket skill scoped by the issue's open ACs.
 export function spawnContinuationSession(issueNumber: string, round: number): void {
   const name = continuationSessionName(issueNumber, round);
-  const proc = spawn("bash", [sessionScriptPath, name], {
-    detached: true,
-    stdio: "ignore",
-    env: detachedSessionEnv(process.env),
-  });
-  proc.unref();
-  proc.once("error", (err) => console.error(`[advance] new-session.sh for '${name}' failed: ${err}`));
-  proc.once("exit", (code) => {
-    if (code !== 0) console.error(`[advance] new-session.sh for '${name}' exited ${code}`);
+  void launchEnvFor(name, { block: false }).then(({ env }) => {
+    const proc = spawn("bash", [sessionScriptPath, name], { detached: true, stdio: "ignore", env });
+    proc.unref();
+    proc.once("error", (err) => console.error(`[advance] new-session.sh for '${name}' failed: ${err}`));
+    proc.once("exit", (code) => {
+      if (code !== 0) console.error(`[advance] new-session.sh for '${name}' exited ${code}`);
+    });
   });
 }
 
@@ -1764,10 +1929,10 @@ export function startWatcher(config: WatcherConfig): () => void {
       ),
     listSessions: listTmuxSessions,
     listWorktrees: listWorktreeDirs,
-    launch: (name, issue) => {
+    launch: async (name, issue) => {
+      await launchSession(name, () => releaseLaunch(deployState, issue.id, issue.identifier, log));
       const { key, label } = deriveKey({ branch: name });
       emitEvent({ kind: "task_started", key, label, title: titleFromBranch(name) });
-      return launchSession(name, () => releaseLaunch(deployState, issue.id, issue.identifier, log));
     },
     reportTracker: (issue) => reportLinearTrackerRow(issue, { currentStatus, emitStatus }),
     saveTrackers: saveTrackerState,
@@ -1910,24 +2075,28 @@ export function startWatcher(config: WatcherConfig): () => void {
     reapStaleMs: config.reapStaleMs,
     pendingSpawnMaxMs: 2 * config.heartbeatIntervalMinutes * 60 * 1000,
     spawnFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "review_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "fix", prNumber);
       spawnFixSession(name, branch);
     },
     spawnCiFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "ci_fix_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "ci", prNumber);
       spawnFixSession(name, branch);
     },
     spawnConflictFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "conflict_fix_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "conflict", prNumber);
       spawnFixSession(name, branch);
     },
     spawnBlockedFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "blocked_fix_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "blocked", prNumber);
@@ -2211,6 +2380,7 @@ export function startWatcher(config: WatcherConfig): () => void {
       attentionSnapshot = null;
     },
     spawnOwnerFix: (n, branch) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: n });
       emitEvent({ kind: "owner_fix_started", key, label, title: titleFromBranch(branch), pr: n });
       lockForFixer(branch, "owner", n);
@@ -2345,6 +2515,7 @@ export function startWatcher(config: WatcherConfig): () => void {
         }
       }
     },
+    credentialsBlocked: currentCredentialBlock,
     dependencyScan: dependencyScanDeps,
     flagArchivePrecheck: claim.flagArchivePrecheck,
     log: claimLog,
@@ -2433,6 +2604,7 @@ export function startWatcher(config: WatcherConfig): () => void {
     heartbeatActive = true;
     attentionSnapshot = null;
     try {
+      await refreshCredentialGate().catch((err) => console.error(`[credentials] preflight failed: ${err}`));
       clearDeadRaises(staleRaiseDeps);
       detectStuckSessions(stuckState, stuckDeps);
       nudgeOnce(nudgeState, nudgeDeps);

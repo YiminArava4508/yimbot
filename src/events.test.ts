@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AWAITING_SLICES_STATUS, TRACKING_STATUS, mergedRowKeys, prRowKey, ticketKeyOf, currentStatus, isHoldStatus, deriveKey, titleFromBranch, statusFor, sectionFor, sectionKind, bus, emitEvent, emitFlagged, emitQueuedToMerge, emitSection, emitStatus, foldAttention, foldSections, foldStuck, STUCK_STATUS, readEvents, eventsLogPath, reduceRows, filterToLiveRows, fixStartKind, isFlagged, isWorkingStatus, isFixerStatus, isParentRow, pinEventsLog, yieldsToVerdict, type BoardRow, type YimbotEvent } from "./events.ts";
+import { isReadyClaim, AWAITING_SLICES_STATUS, TRACKING_STATUS, mergedRowKeys, prRowKey, ticketKeyOf, currentStatus, isHoldStatus, deriveKey, titleFromBranch, statusFor, sectionFor, sectionKind, bus, emitEvent, emitFlagged, emitQueuedToMerge, emitSection, emitStatus, foldAttention, foldSections, foldStuck, STUCK_STATUS, readEvents, eventsLogPath, reduceRows, filterToLiveRows, fixStartKind, isFlagged, isWorkingStatus, isFixerStatus, isParentRow, pinEventsLog, yieldsToVerdict, type BoardRow, type YimbotEvent } from "./events.ts";
 import { writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1541,4 +1541,13 @@ test("master merge kinds carry no status and leave the fold alone", () => {
 
 test("statusFor maps needs_credential to a non-terminal status", () => {
   assert.deepEqual(statusFor("needs_credential"), { status: "needs credential", terminal: false });
+});
+
+test("awaiting owner is shown next to the section, never folded into a plain ready claim", () => {
+  assert.equal(isReadyClaim("awaiting owner"), false);
+  assert.equal(isReadyClaim("draft pr"), true);
+});
+
+test("awaiting owner still gives way to a regressed readiness verdict", () => {
+  assert.equal(yieldsToVerdict("awaiting owner"), true);
 });

@@ -104,9 +104,10 @@ feature.
   4. Close your tabs with `mcp__claude-in-chrome__tabs_close_mcp`.
   5. Post one PR comment (`gh pr comment <pr> --body-file`; on a rerun use
      `--edit-last`). Its first line is the marker
-     `<!-- yimbot:preview-walk:<sha> -->`, where `<sha>` is the PR head from
-     `gh pr view <pr> --json headRefOid`; the daemon reads it to see the walk
-     covered this head. Then the preview URL, a line per acceptance criterion
+     `<!-- yimbot:preview-walk:<sha>:<result> -->`, where `<sha>` is the PR
+     head from `gh pr view <pr> --json headRefOid` and `<result>` is `pass`
+     when every criterion passed, `fail` otherwise. The daemon reads it to see
+     the walk covered this head, and never pings the owner on a `fail`. Then the preview URL, a line per acceptance criterion
      saying what you did and what you saw, and the `![](<asset-url>)`
      images.
   - **If a criterion visibly fails:** fix the code, re-run the full test

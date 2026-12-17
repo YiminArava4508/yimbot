@@ -3,11 +3,13 @@ import { test } from "node:test";
 import type { OwnerThread } from "./linear-api.ts";
 import {
   ensuringLabel,
+  untilSucceeds,
   envUrl,
   hasOwnerPing,
   holdsOwnerFix,
   isReaped,
   OWNER_CONFIRM_LABEL,
+  OWNER_GATE_LABEL,
   type OwnerConfirmDeps,
   ownerConfirmOnce,
   ownerPingBody,
@@ -28,20 +30,23 @@ const N = 42;
 const BRANCH = "eng-123-owner-thing";
 const CONFIRM_REPLY = "reply c1: <!-- yimbot:owner-confirmed -->\nConfirmed, moving to review.";
 
-type Pr = { branch: string; labels: string[]; isDraft: boolean; head: string; body: string; walked: string[] };
+type Pr = { branch: string; labels: string[]; isDraft: boolean; approved: boolean; head: string; body: string; walked: string[]; walkFailed: string[] };
 
 function harness(o: Partial<Pr> = {}) {
   const pr: Pr = {
     branch: BRANCH,
-    labels: ["preview", "preview-live"],
+    labels: ["preview", "preview-live", "owner-gate"],
     isDraft: true,
+    approved: false,
     head: "aaa111",
     body: "Summary\n\nUAT: passed",
     walked: [],
+    walkFailed: [],
     ...o,
   };
   const open = new Map<number, Pr>([[N, pr]]);
-  const thread: OwnerThread = { issueId: "issue-1", owner: { id: "owner", displayName: "ana" }, pings: [] };
+  const thread: OwnerThread = { issueId: "issue-1", owner: { id: "owner", displayName: "ana" }, ownerIsViewer: false, pings: [] };
+  const closed = new Set<number>();
   const verdicts = new Map<string, OwnerReplyVerdict | null>();
   const calls: string[] = [];
   const classified: string[] = [];
@@ -55,11 +60,16 @@ function harness(o: Partial<Pr> = {}) {
     listOpenPRs: async () => [...open].map(([number, p]) => ({ number, headRefName: p.branch, isDraft: p.isDraft })),
     prState: async (n) => {
       const p = open.get(n)!;
-      return { labels: [...p.labels], isDraft: p.isDraft, approved: false, changesRequested: false };
+      return { labels: [...p.labels], isDraft: p.isDraft, approved: p.approved, changesRequested: false };
     },
     headSha: async (n) => open.get(n)!.head,
     prBody: async (n) => open.get(n)!.body,
-    hasWalkComment: async (n, sha) => open.get(n)!.walked.includes(sha),
+    walkResult: async (n, sha) => {
+      const p = open.get(n)!;
+      if (p.walked.includes(sha)) return "pass";
+      return p.walkFailed.includes(sha) ? "fail" : null;
+    },
+    prLifecycle: async (n) => (closed.has(n) ? "closed" : "open"),
     envLiveFor: async (_n, sha) => !envDown.has(sha),
     fetchThread: async (identifier, n) => {
       calls.push(`fetch ${identifier} ${n}`);
@@ -128,6 +138,7 @@ function harness(o: Partial<Pr> = {}) {
     state,
     pr,
     open,
+    closed,
     thread,
     verdicts,
     calls,
@@ -135,6 +146,7 @@ function harness(o: Partial<Pr> = {}) {
     fail,
     envDown,
     tick: () => ownerConfirmOnce(state, deps),
+    flags: () => calls.filter((c) => c.startsWith("flag ")),
     advance: (ms: number) => {
       clock += ms;
     },
@@ -180,8 +192,9 @@ test("helpers: env URL, ping and reminder bodies", () => {
   assert.equal(WALK_SETTLE_MS, 30 * 60_000);
 });
 
-test("previewWalkMarker keys the walk comment by head sha", () => {
-  assert.equal(previewWalkMarker("abc123"), "<!-- yimbot:preview-walk:abc123 -->");
+test("previewWalkMarker keys the walk comment by head sha and result", () => {
+  assert.equal(previewWalkMarker("abc123", "pass"), "<!-- yimbot:preview-walk:abc123:pass -->");
+  assert.equal(previewWalkMarker("abc123", "fail"), "<!-- yimbot:preview-walk:abc123:fail -->");
 });
 
 test("ownerReminderHours takes a positive number and falls back to 24", () => {
@@ -194,44 +207,66 @@ test("ownerReminderHours takes a positive number and falls back to 24", () => {
   assert.equal(ownerReminderHours("1.5"), 1.5);
 });
 
-test("drops an entry once its PR has been missing from the list for three ticks", async () => {
+test("drops an entry once gh says its PR closed or merged", async () => {
   const h = harness();
   await pinged(h);
-  assert.ok(hasOwnerPing(h.state, N));
   h.open.clear();
-  await h.tick();
-  await h.tick();
-  assert.ok(hasOwnerPing(h.state, N));
+  h.closed.add(N);
   await h.tick();
   assert.deepEqual(h.state, {});
   assert.equal(hasOwnerPing(h.state, N), false);
 });
 
-test("a PR that drops out of the list for a tick keeps its state and its miss count resets", async () => {
+test("a PR missing from the list but still open keeps its state", async () => {
   const h = harness();
   await pinged(h);
-  const pr = h.pr;
   h.open.clear();
-  await h.tick();
-  await h.tick();
-  h.open.set(N, pr);
-  await h.tick();
+  for (let i = 0; i < 5; i++) await h.tick();
+  assert.ok(hasOwnerPing(h.state, N));
+});
+
+test("a failed lifecycle lookup keeps the entry", async () => {
+  const h = harness();
+  await pinged(h);
   h.open.clear();
-  await h.tick();
+  h.deps.prLifecycle = async () => {
+    throw new Error("gh down");
+  };
   await h.tick();
   assert.ok(hasOwnerPing(h.state, N));
 });
 
-test("an exempt PR that drops out of the list for a tick stays exempt", async () => {
-  const h = harness({ walked: ["aaa111"] });
-  await ownerConfirmOnce(h.state, h.deps, { exemptOpen: true });
-  const pr = h.pr;
-  h.open.clear();
+test("a PR without the owner-gate label is never pinged", async () => {
+  const h = harness({ labels: ["preview", "preview-live"], walked: ["aaa111"] });
+  h.advance(48 * HOUR);
   await h.tick();
-  h.open.set(N, pr);
   await h.tick();
-  assert.equal(h.state[String(N)].exempt, true);
   assert.deepEqual(acted(h), []);
+  assert.equal(hasOwnerPing(h.state, N), false);
+  assert.equal(OWNER_GATE_LABEL, "owner-gate");
+});
+
+test("a failed walk on the head blocks the ping, even after the settle window", async () => {
+  const h = harness({ walkFailed: ["aaa111"] });
+  await h.tick();
+  h.advance(WALK_SETTLE_MS + 60_000);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping bbb222"]);
+});
+
+test("UAT failed after the ping stops the confirm and the reminders", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.body = "Summary\n\nUAT: failed (3 rounds)";
+  h.thread.pings[0].thumbsUpBy.push("owner");
+  h.advance(48 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  assert.equal(h.state[String(N)].confirmDone, false);
 });
 
 test("a branch without a ticket is left alone", async () => {
@@ -280,7 +315,7 @@ test("pings at once when the walk comment for the head exists", async () => {
 test("no ping for a non-draft, a PR without preview-live, or UAT failed", async () => {
   const cases: Partial<Pr>[] = [
     { isDraft: false },
-    { labels: ["preview"] },
+    { labels: ["owner-gate", "preview"] },
     { body: "Summary\n\nUAT: failed (the form does not save)" },
   ];
   for (const c of cases) {
@@ -436,8 +471,9 @@ test("new ping only after an owner fix round moves the head", async () => {
   h.reply("owner", "fix the button");
   await h.tick();
   h.calls.length = 0;
-  h.pr.labels = ["preview"];
+  h.pr.labels = ["owner-gate", "preview"];
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   h.advance(HOUR);
   await h.tick();
   assert.deepEqual(acted(h), []);
@@ -492,7 +528,7 @@ test("reminder after 24h, then every 24h; none once the owner has replied", asyn
 test("a lost preview label starts the reap clock and posts no reminder", async () => {
   const h = harness();
   await pinged(h);
-  h.pr.labels = [];
+  h.pr.labels = ["owner-gate"];
   h.advance(48 * HOUR);
   await h.tick();
   assert.deepEqual(acted(h), ["emit env_reaped"]);
@@ -505,7 +541,7 @@ test("reapDelayMs gives 24h, 48h, 96h, then 7 days", () => {
 test("a lost preview label starts the retry clock and emits env_reaped once", async () => {
   const h = harness();
   await pinged(h);
-  h.pr.labels = [];
+  h.pr.labels = ["owner-gate"];
   await h.tick();
   assert.deepEqual(acted(h), ["emit env_reaped"]);
   assert.deepEqual(h.state[String(N)].reap, { retries: 0, nextAt: h.now() + 24 * HOUR, head: "aaa111" });
@@ -517,10 +553,10 @@ test("no reminder while reaped, even when one is due", async () => {
   const h = harness();
   await pinged(h);
   h.advance(20 * HOUR);
-  h.pr.labels = [];
+  h.pr.labels = ["owner-gate"];
   await h.tick();
   h.calls.length = 0;
-  h.pr.labels = ["preview"];
+  h.pr.labels = ["owner-gate", "preview"];
   h.advance(5 * HOUR);
   await h.tick();
   assert.deepEqual(acted(h), []);
@@ -530,11 +566,11 @@ test("the env live again on the same head clears the reap without a ping or upda
   const h = harness();
   await pinged(h);
   h.advance(20 * HOUR);
-  h.pr.labels = [];
+  h.pr.labels = ["owner-gate"];
   await h.tick();
   h.calls.length = 0;
   h.advance(HOUR);
-  h.pr.labels = ["preview", "preview-live"];
+  h.pr.labels = ["owner-gate", "preview", "preview-live"];
   await h.tick();
   assert.deepEqual(acted(h), []);
   assert.equal(h.state[String(N)].reap, null);
@@ -546,7 +582,7 @@ test("the env live again on the same head clears the reap without a ping or upda
 test("retry calls updateBranch at nextAt and backs off, even when it throws", async () => {
   const h = harness();
   await pinged(h);
-  h.pr.labels = [];
+  h.pr.labels = ["owner-gate"];
   await h.tick();
   h.calls.length = 0;
   h.advance(24 * HOUR - 1);
@@ -571,15 +607,16 @@ test("retry calls updateBranch at nextAt and backs off, even when it throws", as
 test("a live new head after a reap posts a fresh ping and clears the clock", async () => {
   const h = harness();
   await pinged(h);
-  h.pr.labels = [];
+  h.pr.labels = ["owner-gate"];
   await h.tick();
   h.calls.length = 0;
   h.advance(HOUR);
   h.pr.head = "bbb222";
-  h.pr.labels = ["preview"];
+  h.pr.walked.push("bbb222");
+  h.pr.labels = ["owner-gate", "preview"];
   await h.tick();
   assert.deepEqual(acted(h), []);
-  h.pr.labels = ["preview", "preview-live"];
+  h.pr.labels = ["owner-gate", "preview", "preview-live"];
   h.envDown.add("bbb222");
   await h.tick();
   assert.deepEqual(acted(h), []);
@@ -648,7 +685,7 @@ test("a failed move retries next tick without re-adding the label", async () => 
 });
 
 test("a PR labeled owner-confirmed without an entry is left alone", async () => {
-  const h = harness({ labels: ["preview", "preview-live", OWNER_CONFIRM_LABEL], walked: ["aaa111"] });
+  const h = harness({ labels: ["owner-gate", "preview", "preview-live", OWNER_CONFIRM_LABEL], walked: ["aaa111"] });
   await h.tick();
   assert.deepEqual(h.calls, []);
   assert.deepEqual(h.state, {});
@@ -677,6 +714,7 @@ test("a new ping lost from state is adopted, not posted twice", async () => {
   await h.tick();
   h.advance(HOUR);
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   await h.tick();
   h.calls.length = 0;
   const entry = h.state[String(N)];
@@ -703,7 +741,7 @@ test("the step's own replies never count as the owner's when the owner is the vi
 });
 
 test("a confirm reply already in the thread is not posted again", async () => {
-  const h = harness({ isDraft: false, labels: ["preview", "preview-live", OWNER_CONFIRM_LABEL] });
+  const h = harness({ isDraft: false, labels: ["owner-gate", "preview", "preview-live", OWNER_CONFIRM_LABEL] });
   h.thread.pings.push({
     id: "p1",
     sha: "aaa111",
@@ -754,6 +792,7 @@ test("no new ping after an owner fix until the env runs the new head", async () 
   h.calls.length = 0;
   h.advance(HOUR);
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   h.envDown.add("bbb222");
   await h.tick();
   assert.deepEqual(acted(h), []);
@@ -859,28 +898,6 @@ test("an owner fix that ends without a push flags the PR, and a later push posts
   assert.deepEqual(acted(h), []);
 });
 
-test("PRs open at rollout are exempt: never pinged and never gated", async () => {
-  const h = harness({ walked: ["aaa111"] });
-  assert.equal(await ownerConfirmOnce(h.state, h.deps, { exemptOpen: true }), true);
-  assert.equal(h.state[String(N)].exempt, true);
-  assert.equal(h.saves(), 0);
-  assert.equal(hasOwnerPing(h.state, N), false);
-  h.advance(48 * HOUR);
-  await h.tick();
-  await h.tick();
-  assert.deepEqual(acted(h), []);
-  assert.equal(hasOwnerPing(h.state, N), false);
-});
-
-test("an exempt pass that cannot list PRs reports it so the caller retries", async () => {
-  const h = harness();
-  h.deps.listOpenPRs = async () => {
-    throw new Error("gh down");
-  };
-  assert.equal(await ownerConfirmOnce(h.state, h.deps, { exemptOpen: true }), false);
-  assert.deepEqual(h.state, {});
-});
-
 test("a Shortcut branch is skipped, with no Linear thread to read", async () => {
   const h = harness({ branch: "sc-45-thing", walked: ["aaa111"] });
   await h.tick();
@@ -899,7 +916,7 @@ test("isReaped follows the reap clock", async () => {
   const h = harness();
   await pinged(h);
   assert.equal(isReaped(h.state, N), false);
-  h.pr.labels = [];
+  h.pr.labels = ["owner-gate"];
   await h.tick();
   assert.equal(isReaped(h.state, N), true);
   assert.equal(isReaped(h.state, 99), false);
@@ -925,17 +942,17 @@ test("ensuringLabel creates the label before the first add and retries until it 
   assert.deepEqual(calls, ["ensure", "ensure", "add 1 owner-confirmed", "add 2 owner-confirmed"]);
 });
 
-test("runOwnerConfirm saves state and ends the rollout only when the step ran", async () => {
+test("runOwnerConfirm saves state only when the step ran", async () => {
   const h = harness();
   let saved = 0;
   const save = () => void (saved += 1);
   h.deps.listOpenPRs = async () => {
     throw new Error("gh down");
   };
-  assert.equal(await runOwnerConfirm(h.state, h.deps, true, save), true);
+  await runOwnerConfirm(h.state, h.deps, save);
   assert.equal(saved, 0);
   h.deps.listOpenPRs = async () => [];
-  assert.equal(await runOwnerConfirm(h.state, h.deps, true, save), false);
+  await runOwnerConfirm(h.state, h.deps, save);
   assert.equal(saved, 1);
 });
 
@@ -953,4 +970,167 @@ test("a blocked owner fix spawn keeps the change request queued and does not sto
   assert.equal(attempts, 1);
   assert.equal(h.state[String(N)].pendingChanges.length, 1);
   assert.equal(h.state[String(N)].fixHead, null);
+});
+
+test("no reap starts on an approved PR, whose slot the preview step released", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.approved = true;
+  h.pr.labels = ["owner-gate"];
+  await h.tick();
+  assert.equal(isReaped(h.state, N), false);
+  assert.ok(!acted(h).includes("emit env_reaped"));
+});
+
+test("a reap keeps retrying on its clock after the head moves while the env is down", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = ["owner-gate"];
+  await h.tick();
+  assert.equal(isReaped(h.state, N), true);
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c === "update"), ["update"]);
+  h.pr.head = "bbb222";
+  h.advance(49 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c === "update"), ["update", "update"]);
+});
+
+test("an owner reply the classifier keeps failing on becomes a question after 3 tries", async () => {
+  const h = harness();
+  await pinged(h);
+  h.reply("owner", "<long pasted log>");
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(h.flags(), []);
+  await h.tick();
+  assert.equal(h.flags().length, 1);
+  assert.match(h.flags()[0], /owner-question/);
+  await h.tick();
+  assert.equal(h.classified.length, 3);
+});
+
+test("an owner question is flagged at the time it is read, not when it was written", async () => {
+  const h = harness();
+  await pinged(h);
+  h.reply("owner", "which page?");
+  h.verdicts.set("which page?", "neither");
+  h.advance(HOUR);
+  await h.tick();
+  assert.deepEqual(h.flags(), [`flag ${N} ${BRANCH} owner-question ${h.now()}`]);
+});
+
+test("a missing ping is reposted with a flag, at most once per reminder interval", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings.length = 0;
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping aaa111", `flag ${N} ${BRANCH} owner-ping-missing ${h.now()}`]);
+  h.calls.length = 0;
+  h.thread.pings.length = 0;
+  h.advance(HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+});
+
+test("no fresh ping while the owner fix session is still running", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("the button is off", "changes");
+  h.reply("owner", "the button is off");
+  await h.tick();
+  assert.ok(h.calls.some((c) => c.startsWith("spawn")));
+  h.calls.length = 0;
+  h.setInFlight(["owner"]);
+  h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c.startsWith("ping")), []);
+  h.setInFlight([]);
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c.startsWith("ping")), ["ping bbb222"]);
+});
+
+test("a ping to an owner who is the viewer also raises a board flag", async () => {
+  const h = harness();
+  h.thread.ownerIsViewer = true;
+  h.pr.walked.push(h.pr.head);
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping aaa111", `flag ${N} ${BRANCH} owner-is-you ${h.now()}`]);
+});
+
+test("a tracked PR keeps going after its owner-gate label is removed", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = h.pr.labels.filter((l) => l !== "owner-gate");
+  h.thread.pings[0].thumbsUpBy.push("owner");
+  await h.tick();
+  assert.ok(acted(h).includes("move ENG-123"));
+});
+
+test("the owner-is-you and owner-ping-missing flags never hold an owner fix", () => {
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-is-you"])), false);
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-ping-missing"])), false);
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-is-you", "ci"])), true);
+});
+
+test("the ping after an owner fix waits for a passing walk on the new head", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("the button is off", "changes");
+  h.reply("owner", "the button is off");
+  await h.tick();
+  h.calls.length = 0;
+  h.pr.head = "bbb222";
+  h.pr.walkFailed.push("bbb222");
+  h.advance(WALK_SETTLE_MS + 60_000);
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c.startsWith("ping")), []);
+  h.pr.walked.push("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c.startsWith("ping")), ["ping bbb222"]);
+});
+
+test("a missing ping is not reposted while the env is down", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings.length = 0;
+  h.pr.labels = ["owner-gate"];
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+});
+
+test("a missing ping is reposted only once until a ping shows up again", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings.length = 0;
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.equal(acted(h).filter((c) => c.startsWith("ping")).length, 1);
+  h.thread.pings.length = 0;
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.equal(acted(h).filter((c) => c.startsWith("ping")).length, 1);
+});
+
+test("the gate label is ensured every tick until it succeeds, without stopping the tick", async () => {
+  const h = harness({ walked: ["aaa111"] });
+  let ensures = 0;
+  let fail = true;
+  h.deps.ensureGateLabel = untilSucceeds(async () => {
+    ensures += 1;
+    if (fail) throw new Error("rate limited");
+  });
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping aaa111"]);
+  fail = false;
+  await h.tick();
+  await h.tick();
+  assert.equal(ensures, 2);
 });

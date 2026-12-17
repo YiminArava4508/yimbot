@@ -295,7 +295,6 @@ const READY_CLAIM_STATUSES = new Set([
   STATUS.ready_unqueued!.status,
   STATUS.ready_manual!.status,
   STATUS.draft_pr!.status,
-  STATUS.awaiting_owner!.status,
 ]);
 
 export function isReadyClaim(status: string | undefined): boolean {
@@ -333,6 +332,7 @@ export function fixStartKind(kind: keyof typeof FIX_START_KIND): EventKind {
 export function yieldsToVerdict(status: string | undefined): boolean {
   return (
     isReadyClaim(status) ||
+    status === STATUS.awaiting_owner!.status ||
     status === STATUS.fix_ended!.status ||
     status === STATUS.needs_approval!.status ||
     status === STATUS.changes_requested!.status

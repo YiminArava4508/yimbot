@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 export type Credential = {
   name: string;
@@ -149,4 +150,18 @@ export async function preflight(opts: {
     }
   }
   return { ok: failures.length === 0, failures, env };
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+export function writeSessionEnv(dir: string, name: string, env: Record<string, string>): string | null {
+  const entries = Object.entries(env);
+  if (entries.length === 0) return null;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `${name.replace(/[^a-zA-Z0-9._-]/g, "_")}.env`);
+  writeFileSync(path, entries.map(([key, value]) => `export ${key}=${shellQuote(value)}\n`).join(""), { mode: 0o600 });
+  chmodSync(path, 0o600);
+  return path;
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,6 +13,7 @@ import {
   parseManifest,
   preflight,
   redact,
+  writeSessionEnv,
 } from "./credentials.ts";
 
 function storeFile(content: string, mode: number): string {
@@ -148,4 +150,17 @@ test("defaultCheckRunner returns the exit code and combined output", async () =>
   assert.equal(result.code, 3);
   assert.match(result.output, /out/);
   assert.match(result.output, /err/);
+});
+
+test("writeSessionEnv writes a 0600 file whose values round-trip through bash", () => {
+  const dir = mkdtempSync(join(tmpdir(), "creds-env-"));
+  const path = writeSessionEnv(dir, "eng-1", { TOKEN: "it's a \"tok\" $HOME" });
+  assert.ok(path);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  const out = execFileSync("bash", ["-c", `. '${path}'; printf %s "$TOKEN"`], { encoding: "utf8" });
+  assert.equal(out, "it's a \"tok\" $HOME");
+});
+
+test("writeSessionEnv returns null for an empty env", () => {
+  assert.equal(writeSessionEnv(mkdtempSync(join(tmpdir(), "creds-env-")), "eng-1", {}), null);
 });

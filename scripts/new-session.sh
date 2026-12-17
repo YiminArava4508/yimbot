@@ -325,6 +325,9 @@ build_claude_cmd() {
   local locale_env
   locale_env=$(utf8_locale_env)
   [ -n "$locale_env" ] && cmd="$locale_env $cmd"
+  # Credentials: the daemon writes a 0600 file of exports for this launch. The
+  # pane sources it then deletes it, so values never show in the typed command.
+  [ -n "${SESSION_ENV_FILE:-}" ] && cmd="set -a; . '$SESSION_ENV_FILE'; set +a; rm -f '$SESSION_ENV_FILE'; $cmd"
   printf '%s' "$cmd"
 }
 

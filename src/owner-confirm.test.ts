@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { OwnerThread } from "./linear-api.ts";
 import {
   ensuringLabel,
+  untilSucceeds,
   envUrl,
   hasOwnerPing,
   holdsOwnerFix,
@@ -472,6 +473,7 @@ test("new ping only after an owner fix round moves the head", async () => {
   h.calls.length = 0;
   h.pr.labels = ["owner-gate", "preview"];
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   h.advance(HOUR);
   await h.tick();
   assert.deepEqual(acted(h), []);
@@ -610,6 +612,7 @@ test("a live new head after a reap posts a fresh ping and clears the clock", asy
   h.calls.length = 0;
   h.advance(HOUR);
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   h.pr.labels = ["owner-gate", "preview"];
   await h.tick();
   assert.deepEqual(acted(h), []);
@@ -711,6 +714,7 @@ test("a new ping lost from state is adopted, not posted twice", async () => {
   await h.tick();
   h.advance(HOUR);
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   await h.tick();
   h.calls.length = 0;
   const entry = h.state[String(N)];
@@ -788,6 +792,7 @@ test("no new ping after an owner fix until the env runs the new head", async () 
   h.calls.length = 0;
   h.advance(HOUR);
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   h.envDown.add("bbb222");
   await h.tick();
   assert.deepEqual(acted(h), []);
@@ -1042,6 +1047,7 @@ test("no fresh ping while the owner fix session is still running", async () => {
   h.calls.length = 0;
   h.setInFlight(["owner"]);
   h.pr.head = "bbb222";
+  h.pr.walked.push("bbb222");
   await h.tick();
   assert.deepEqual(acted(h).filter((c) => c.startsWith("ping")), []);
   h.setInFlight([]);
@@ -1055,4 +1061,76 @@ test("a ping to an owner who is the viewer also raises a board flag", async () =
   h.pr.walked.push(h.pr.head);
   await h.tick();
   assert.deepEqual(acted(h), ["ping aaa111", `flag ${N} ${BRANCH} owner-is-you ${h.now()}`]);
+});
+
+test("a tracked PR keeps going after its owner-gate label is removed", async () => {
+  const h = harness();
+  await pinged(h);
+  h.pr.labels = h.pr.labels.filter((l) => l !== "owner-gate");
+  h.thread.pings[0].thumbsUpBy.push("owner");
+  await h.tick();
+  assert.ok(acted(h).includes("move ENG-123"));
+});
+
+test("the owner-is-you and owner-ping-missing flags never hold an owner fix", () => {
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-is-you"])), false);
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-ping-missing"])), false);
+  assert.equal(holdsOwnerFix("supervised", new Set(["owner-is-you", "ci"])), true);
+});
+
+test("the ping after an owner fix waits for a passing walk on the new head", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("the button is off", "changes");
+  h.reply("owner", "the button is off");
+  await h.tick();
+  h.calls.length = 0;
+  h.pr.head = "bbb222";
+  h.pr.walkFailed.push("bbb222");
+  h.advance(WALK_SETTLE_MS + 60_000);
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c.startsWith("ping")), []);
+  h.pr.walked.push("bbb222");
+  await h.tick();
+  assert.deepEqual(acted(h).filter((c) => c.startsWith("ping")), ["ping bbb222"]);
+});
+
+test("a missing ping is not reposted while the env is down", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings.length = 0;
+  h.pr.labels = ["owner-gate"];
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.deepEqual(acted(h), []);
+});
+
+test("a missing ping is reposted only once until a ping shows up again", async () => {
+  const h = harness();
+  await pinged(h);
+  h.thread.pings.length = 0;
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.equal(acted(h).filter((c) => c.startsWith("ping")).length, 1);
+  h.thread.pings.length = 0;
+  h.advance(25 * HOUR);
+  await h.tick();
+  assert.equal(acted(h).filter((c) => c.startsWith("ping")).length, 1);
+});
+
+test("the gate label is ensured every tick until it succeeds, without stopping the tick", async () => {
+  const h = harness({ walked: ["aaa111"] });
+  let ensures = 0;
+  let fail = true;
+  h.deps.ensureGateLabel = untilSucceeds(async () => {
+    ensures += 1;
+    if (fail) throw new Error("rate limited");
+  });
+  await h.tick();
+  assert.deepEqual(acted(h), ["ping aaa111"]);
+  fail = false;
+  await h.tick();
+  await h.tick();
+  assert.equal(ensures, 2);
 });

@@ -18,6 +18,8 @@ export type OwnerEntry = {
   confirmDone: boolean;
   // The owner's approving reply was read; only the confirm steps remain.
   approved?: boolean;
+  // A missing ping was reposted once; cleared when a ping shows up again.
+  pingReposted?: boolean;
   // Failed classifier calls per owner reply id, cleared once it is read.
   classifyFailures?: Record<string, number>;
 };
@@ -84,6 +86,7 @@ function parseEntry(value: unknown): OwnerEntry | null {
   if (!isStringArray(value.classified) || !isStringArray(value.pendingChanges)) return null;
   if (typeof value.confirmDone !== "boolean") return null;
   if (value.approved !== undefined && typeof value.approved !== "boolean") return null;
+  if (value.pingReposted !== undefined && typeof value.pingReposted !== "boolean") return null;
   if (value.classifyFailures !== undefined && !isFailureCounts(value.classifyFailures)) return null;
   const liveSince = parseLiveSince(value.liveSince);
   const reap = parseReap(value.reap);
@@ -100,6 +103,7 @@ function parseEntry(value: unknown): OwnerEntry | null {
     confirmDone: value.confirmDone,
   };
   if (value.approved !== undefined) entry.approved = value.approved;
+  if (value.pingReposted !== undefined) entry.pingReposted = value.pingReposted;
   if (value.classifyFailures !== undefined) entry.classifyFailures = value.classifyFailures;
   return entry;
 }

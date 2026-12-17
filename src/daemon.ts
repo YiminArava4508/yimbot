@@ -69,7 +69,7 @@ import {
 } from "./gh.ts";
 import { judgeAcceptance, type JudgeRunner } from "./judge.ts";
 import type { PreviewDeps } from "./preview.ts";
-import { ensuringLabel, OWNER_CONFIRM_LABEL, OWNER_GATE_LABEL, ownerReminderHours, previewWalkMarker } from "./owner-confirm.ts";
+import { ensuringLabel, OWNER_CONFIRM_LABEL, OWNER_GATE_LABEL, ownerReminderHours, previewWalkMarker, untilSucceeds } from "./owner-confirm.ts";
 import { writeOwnerConfirmStatus } from "./owner-confirm-state.ts";
 import { describeLabelFilter, parseAfterReleaseLabel, parseLabelFilter } from "./labels.ts";
 import { parseRejectLabel } from "./reject.ts";
@@ -665,12 +665,12 @@ export async function startDaemon(): Promise<() => void> {
     } catch (err) {
       console.log(`[yimbot] "${OWNER_CONFIRM_LABEL}" label setup failed, retrying on the first confirm (${err})`);
     }
-    // Sessions add the gate label to the PRs they gate, so it has to exist first.
-    try {
-      await ensureRepoLabel(gh, OWNER_GATE_LABEL, "Waits for the ticket owner to confirm the feature env");
-    } catch (err) {
-      console.log(`[yimbot] "${OWNER_GATE_LABEL}" label setup failed: ${err}`);
-    }
+    // Sessions add the gate label to the PRs they gate, so it has to exist first;
+    // the step retries this every tick until it succeeds.
+    const ensureGateLabel = untilSucceeds(() =>
+      ensureRepoLabel(gh, OWNER_GATE_LABEL, "Waits for the ticket owner to confirm the feature env"),
+    );
+    await ensureGateLabel().catch((err) => console.log(`[yimbot] "${OWNER_GATE_LABEL}" label setup failed, retrying each tick (${err})`));
     ownerConfirm = {
       listOpenPRs: prReview.listFixableOpenPRs,
       prState: (n) => prState(gh, n),
@@ -681,6 +681,7 @@ export async function startDaemon(): Promise<() => void> {
         return (await hasPrCommentWith(gh, n, previewWalkMarker(sha, "fail"))) ? "fail" : null;
       },
       prLifecycle: (n) => prLifecycle(gh, n),
+      ensureGateLabel,
       envLiveFor: (_n, sha) => previewBuiltFor(gh, sha),
       addLabel: ensuringLabel(ensureOwnerLabel, (n, label) => addLabel(gh, n, label)),
       markReady: (n) => markPrReadyForReview(gh, n),

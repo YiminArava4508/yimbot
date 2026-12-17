@@ -1547,3 +1547,7 @@ test("awaiting owner is shown next to the section, never folded into a plain rea
   assert.equal(isReadyClaim("awaiting owner"), false);
   assert.equal(isReadyClaim("draft pr"), true);
 });
+
+test("awaiting owner still gives way to a regressed readiness verdict", () => {
+  assert.equal(yieldsToVerdict("awaiting owner"), true);
+});

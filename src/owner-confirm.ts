@@ -74,6 +74,16 @@ export function isReaped(state: OwnerConfirmState, pr: number): boolean {
   return (state[String(pr)]?.reap ?? null) !== null;
 }
 
+// Runs fn on each call until one succeeds, then never again.
+export function untilSucceeds(fn: () => Promise<void>): () => Promise<void> {
+  let done = false;
+  return async () => {
+    if (done) return;
+    await fn();
+    done = true;
+  };
+}
+
 // An addLabel that creates the repo label first, retrying the create on every
 // call until it succeeds, so a failed setup at startup heals on a later tick.
 export function ensuringLabel(
@@ -93,13 +103,15 @@ export function ensuringLabel(
 const OWNER_QUESTION = "owner-question";
 const OWNER_IS_YOU = "owner-is-you";
 const OWNER_PING_MISSING = "owner-ping-missing";
+// Flags this step raises for a person to see, never to hold the owner's fix.
+const NEVER_HOLDS = new Set([OWNER_QUESTION, OWNER_IS_YOU, OWNER_PING_MISSING]);
 const MAX_CLASSIFY_FAILURES = 3;
 
 // Like the review step, only a supervised flag holds fix work, and the flag this
 // step raises for an owner question never holds the owner's own fix.
 export function holdsOwnerFix(mode: Mode, reasons: ReadonlySet<string>): boolean {
   if (mode !== "supervised") return false;
-  for (const r of reasons) if (r !== OWNER_QUESTION) return true;
+  for (const r of reasons) if (!NEVER_HOLDS.has(r)) return true;
   return false;
 }
 
@@ -110,6 +122,8 @@ export type OwnerConfirmDeps = {
   prBody: (n: number) => Promise<string>;
   walkResult: (n: number, sha: string) => Promise<WalkResult | null>;
   prLifecycle: (n: number) => Promise<PrLifecycle>;
+  // Sessions cannot add a label the repo lacks; called every tick.
+  ensureGateLabel?: () => Promise<void>;
   // Whether the preview build for `sha` finished: preview-live stays on through a rebuild.
   envLiveFor: (n: number, sha: string) => Promise<boolean>;
   fetchThread: (identifier: string, n: number) => Promise<OwnerThread>;
@@ -348,6 +362,13 @@ function fixRunning(deps: OwnerConfirmDeps, t: PrTick): boolean {
   return deps.inFlightFixKinds(t.n, t.branch).length > 0;
 }
 
+// A new head earns a ping only once its env is live and its walk settled.
+async function readyToPing(deps: OwnerConfirmDeps, t: PrTick): Promise<boolean> {
+  if (!(await envLive(deps, t.n, t.live, t.head))) return false;
+  if (t.entry.liveSince?.sha !== t.head) t.entry.liveSince = { sha: t.head, at: deps.now() };
+  return walkSettled(deps, t.n, t.entry, t.head);
+}
+
 // gemini strips the preview labels from PRs older than 7 days. Merging main
 // moves the head, which rebuilds the env and earns a fresh ping. The preview
 // step releases an approved PR's slot on purpose, so that is never a reap.
@@ -363,7 +384,7 @@ async function reapRetry(deps: OwnerConfirmDeps, t: PrTick, thread: OwnerThread)
   }
   const live = await envLive(deps, t.n, t.live, t.head);
   if (live && t.head !== reap.head) {
-    if (fixRunning(deps, t)) return;
+    if (fixRunning(deps, t) || !(await readyToPing(deps, t))) return;
     await postFreshPing(deps, t, thread);
     deps.log(`pinged ${thread.owner.displayName} again on ${entry.identifier} after PR #${t.n}'s env was rebuilt`);
     return;
@@ -393,7 +414,7 @@ async function nextPingOrRemind(
 ): Promise<void> {
   const { entry } = t;
   const fixLanded = entry.fixHead !== null && t.head !== entry.fixHead && !fixRunning(deps, t);
-  if (fixLanded && (await envLive(deps, t.n, t.live, t.head))) {
+  if (fixLanded && (await readyToPing(deps, t))) {
     await postFreshPing(deps, t, thread);
     deps.log(`pinged ${thread.owner.displayName} again on ${entry.identifier} after PR #${t.n}'s owner fix`);
     return;
@@ -408,13 +429,17 @@ async function nextPingOrRemind(
 }
 
 // The ping was deleted or fell past the comments the thread read returns. A
-// fresh one goes out at most once per reminder interval, with a flag.
+// fresh one goes out once, a reminder interval later and only on a pingable env,
+// with a flag; if that one never shows up either, a person takes it from there.
 async function repostMissingPing(deps: OwnerConfirmDeps, t: PrTick, thread: OwnerThread): Promise<void> {
-  if (deps.now() - t.entry.lastNudgeAt < deps.reminderMs) {
-    deps.log(`PR #${t.n}'s owner ping is missing from ${t.entry.identifier}, skipping it this tick`);
+  const { entry } = t;
+  const due = deps.now() - entry.lastNudgeAt >= deps.reminderMs;
+  if (!due || entry.pingReposted || entry.reap !== null || fixRunning(deps, t) || !(await readyToPing(deps, t))) {
+    deps.log(`PR #${t.n}'s owner ping is missing from ${entry.identifier}, skipping it this tick`);
     return;
   }
   await postFreshPing(deps, t, thread);
+  entry.pingReposted = true;
   deps.raiseFlag(t.n, t.branch, OWNER_PING_MISSING, deps.now());
   deps.log(`PR #${t.n}'s owner ping went missing from ${t.entry.identifier}, posted a new one`);
 }
@@ -424,7 +449,6 @@ async function stepPr(state: OwnerConfirmState, deps: OwnerConfirmDeps, pr: Open
   const branch = pr.headRefName;
   const existing = state[String(n)];
   const live = await deps.prState(n);
-  if (!live.labels.includes(OWNER_GATE_LABEL)) return;
   // Only a PR this step tracks gets its confirm steps finished.
   if (live.labels.includes(OWNER_CONFIRM_LABEL)) {
     if (!existing || existing.confirmDone) return;
@@ -433,6 +457,8 @@ async function stepPr(state: OwnerConfirmState, deps: OwnerConfirmDeps, pr: Open
   }
   const head = await deps.headSha(n);
   if (!existing || existing.pingSha === null) {
+    // The gate label decides whether a PR is pinged; a tracked PR keeps going without it.
+    if (!live.labels.includes(OWNER_GATE_LABEL)) return;
     await firstPing(state, deps, n, branch, identifier, live, head);
     return;
   }
@@ -447,6 +473,7 @@ async function stepPr(state: OwnerConfirmState, deps: OwnerConfirmDeps, pr: Open
     await repostMissingPing(deps, t, thread);
     return;
   }
+  delete existing.pingReposted;
   // A ping this step posted but never saved (a lost state write) becomes the
   // current one, including the ping that ends an owner fix round.
   if (ping.sha !== existing.pingSha) {
@@ -479,6 +506,11 @@ export async function ownerConfirmOnce(state: OwnerConfirmState, deps: OwnerConf
   } catch (err) {
     deps.log(`listing PRs failed: ${err}`);
     return false;
+  }
+  try {
+    await deps.ensureGateLabel?.();
+  } catch (err) {
+    deps.log(`creating the owner-gate label failed, retrying next tick: ${err}`);
   }
   await pruneClosed(state, deps, prs);
   for (const pr of prs) {

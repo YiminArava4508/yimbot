@@ -91,10 +91,12 @@ import { envOr, codebasePath } from "./env.ts";
 import {
   type CheckRunner,
   defaultEnvDir,
+  defaultManifestPath,
   defaultSecretsPath,
   loadManifestFile,
   preflight,
   type PreflightFailure,
+  type PreflightResult,
   repoSlugOf,
   writeSessionEnv,
 } from "./credentials.ts";
@@ -513,6 +515,9 @@ export type DependencyScanDeps = {
 };
 
 export type ClaimDeps = {
+  // Credentials a launch would be blocked on; claiming holds while any are listed,
+  // so tickets stay in Todo instead of idling In Progress with no session.
+  credentialsBlocked?: () => PreflightFailure[];
   // Whether the autonomous claim step is enabled at all.
   autoClaim: boolean;
   // Label names that disqualify a ticket from being claimed.
@@ -677,6 +682,11 @@ function splitInFlight(todo: CycleTodoIssue, cleared: Set<string>, isTracker?: (
 // happens on a manual backward move; the normal forward flow is unaffected.
 export async function claimOnce(state: ClaimState, deps: ClaimDeps): Promise<void> {
   if (!deps.autoClaim) return;
+  const blocked = deps.credentialsBlocked?.() ?? [];
+  if (blocked.length > 0) {
+    deps.log(`holding claims: needs credential ${blocked.map((f) => f.name).join(", ")}`);
+    return;
+  }
 
   let slots: number;
   try {
@@ -1052,7 +1062,7 @@ const credentialLogged = new Map<string, number>();
 
 function defaultLaunchEnvDeps(): LaunchEnvDeps {
   return {
-    manifest: () => loadManifestFile(new URL("../settings/credentials.json", import.meta.url).pathname),
+    manifest: () => loadManifestFile(defaultManifestPath()),
     repo: () => {
       try {
         return repoSlugOf(codebasePath());
@@ -1068,6 +1078,47 @@ function defaultLaunchEnvDeps(): LaunchEnvDeps {
     },
     log: (msg) => console.log(`[credentials] ${msg}`),
   };
+}
+
+const CREDENTIAL_GATE_TTL_MS = 60_000;
+let credentialGate: { key: string; at: number; result: PreflightResult } | null = null;
+
+// One preflight per TTL window, shared by the claim step, the launch paths and
+// the fix spawners, so a blocked credential costs one check per minute rather
+// than one per ticket per heartbeat. A manifest that cannot be read blocks.
+export async function refreshCredentialGate(
+  overrides: Partial<LaunchEnvDeps> = {},
+  now: () => number = Date.now,
+): Promise<PreflightResult> {
+  const deps = { ...defaultLaunchEnvDeps(), ...overrides };
+  const repo = deps.repo();
+  const key = `${deps.secretsPath}|${repo}`;
+  if (credentialGate && credentialGate.key === key && now() - credentialGate.at < CREDENTIAL_GATE_TTL_MS) {
+    return credentialGate.result;
+  }
+  let result: PreflightResult;
+  try {
+    result = await preflight({ manifest: deps.manifest(), repo, secretsPath: deps.secretsPath, run: deps.run });
+  } catch (err) {
+    result = {
+      ok: false,
+      env: {},
+      failures: [{ name: "credentials manifest", env: "", hint: "fix settings/credentials.json", detail: String(err) }],
+    };
+  }
+  credentialGate = { key, at: now(), result };
+  return result;
+}
+
+export function currentCredentialBlock(): PreflightFailure[] {
+  return credentialGate?.result.failures ?? [];
+}
+
+// Thrown by the fix spawners before they emit events or lock a worktree, so the
+// caller's own try/catch skips its "handled" latch and retries next heartbeat.
+export function assertCredentialsOk(blocked: () => PreflightFailure[] = currentCredentialBlock): void {
+  const failures = blocked();
+  if (failures.length > 0) throw new Error(`needs credential: ${failures.map((f) => f.name).join(", ")}`);
 }
 
 // Verify the repo's declared credentials, then build the env a session launch
@@ -1091,20 +1142,7 @@ export async function launchEnvFor(
   overrides: Partial<LaunchEnvDeps> = {},
 ): Promise<LaunchEnvResult> {
   const deps = { ...defaultLaunchEnvDeps(), ...overrides };
-  let failures: PreflightFailure[];
-  let values: Record<string, string> = {};
-  try {
-    const result = await preflight({
-      manifest: deps.manifest(),
-      repo: deps.repo(),
-      secretsPath: deps.secretsPath,
-      run: deps.run,
-    });
-    failures = result.failures;
-    values = result.env;
-  } catch (err) {
-    failures = [{ name: "credentials manifest", env: "", hint: "fix settings/credentials.json", detail: String(err) }];
-  }
+  const { failures, env: values } = await refreshCredentialGate(deps);
 
   if (failures.length > 0) {
     const names = failures.map((f) => f.name).join(", ");
@@ -2034,24 +2072,28 @@ export function startWatcher(config: WatcherConfig): () => void {
     reapStaleMs: config.reapStaleMs,
     pendingSpawnMaxMs: 2 * config.heartbeatIntervalMinutes * 60 * 1000,
     spawnFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "review_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "fix", prNumber);
       spawnFixSession(name, branch);
     },
     spawnCiFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "ci_fix_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "ci", prNumber);
       spawnFixSession(name, branch);
     },
     spawnConflictFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "conflict_fix_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "conflict", prNumber);
       spawnFixSession(name, branch);
     },
     spawnBlockedFix: (name, branch, prNumber) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: prNumber });
       emitEvent({ kind: "blocked_fix_started", key, label, title: titleFromBranch(branch), pr: prNumber });
       lockForFixer(branch, "blocked", prNumber);
@@ -2335,6 +2377,7 @@ export function startWatcher(config: WatcherConfig): () => void {
       attentionSnapshot = null;
     },
     spawnOwnerFix: (n, branch) => {
+      assertCredentialsOk();
       const { key, label } = prRowKey({ branch, pr: n });
       emitEvent({ kind: "owner_fix_started", key, label, title: titleFromBranch(branch), pr: n });
       lockForFixer(branch, "owner", n);
@@ -2469,6 +2512,7 @@ export function startWatcher(config: WatcherConfig): () => void {
         }
       }
     },
+    credentialsBlocked: currentCredentialBlock,
     dependencyScan: dependencyScanDeps,
     flagArchivePrecheck: claim.flagArchivePrecheck,
     log: claimLog,
@@ -2557,6 +2601,7 @@ export function startWatcher(config: WatcherConfig): () => void {
     heartbeatActive = true;
     attentionSnapshot = null;
     try {
+      await refreshCredentialGate().catch((err) => console.error(`[credentials] preflight failed: ${err}`));
       clearDeadRaises(staleRaiseDeps);
       detectStuckSessions(stuckState, stuckDeps);
       nudgeOnce(nudgeState, nudgeDeps);

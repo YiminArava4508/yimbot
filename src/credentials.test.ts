@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,8 @@ import {
   credentialProblems,
   type Credential,
   defaultCheckRunner,
+  defaultManifestPath,
+  loadManifestFile,
   loadSecrets,
   parseManifest,
   preflight,
@@ -190,4 +192,24 @@ test("credentialProblems reports a loose store and an empty manifest is clean", 
   const loose = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o644);
   assert.match(credentialProblems([atlas], "acme/api", loose)[0]!.detail, /0600/);
   assert.deepEqual(credentialProblems([], "acme/api", loose), []);
+});
+
+test("defaultCheckRunner resolves at the timeout even when a child escapes the process group", async () => {
+  const started = Date.now();
+  const result = await defaultCheckRunner("setsid sleep 4 & sleep 30", process.env, 200);
+  assert.equal(result.code, null);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started}ms`);
+});
+
+test("loadManifestFile returns [] only when the file is missing", () => {
+  assert.deepEqual(loadManifestFile(join(tmpdir(), "creds-nope", "credentials.json")), []);
+  assert.throws(() => loadManifestFile(mkdtempSync(join(tmpdir(), "creds-dir-"))));
+});
+
+test("the shipped manifest resolves to a real file and keeps atlas login out of the user's home", () => {
+  assert.ok(existsSync(defaultManifestPath()));
+  const atlas = loadManifestFile(defaultManifestPath()).find((c) => c.name === "atlas");
+  assert.ok(atlas);
+  assert.match(atlas.check, /mktemp/);
+  assert.match(atlas.check, /HOME="\$[a-z_]+"/);
 });

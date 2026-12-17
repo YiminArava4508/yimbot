@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { envOr } from "./env.ts";
 
 export type Credential = {
@@ -84,29 +85,36 @@ export const defaultCheckRunner: CheckRunner = (cmd, env, timeoutMs) =>
   new Promise((resolve) => {
     const proc = spawn("bash", ["-c", cmd], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
-    let timedOut = false;
+    let settled = false;
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, output });
+    };
     for (const stream of [proc.stdout, proc.stderr]) {
       stream.setEncoding("utf8");
       stream.on("data", (chunk: string) => {
         output += chunk;
       });
     }
+    // Resolve at the timeout without waiting for `close`: a descendant that
+    // escaped the process group keeps the pipes open and would stall the caller.
     const timer = setTimeout(() => {
-      timedOut = true;
       try {
         process.kill(-proc.pid!, "SIGKILL");
       } catch {
         proc.kill("SIGKILL");
       }
+      proc.stdout.destroy();
+      proc.stderr.destroy();
+      finish(null);
     }, timeoutMs);
     proc.once("error", (err) => {
-      clearTimeout(timer);
-      resolve({ code: 127, output: String(err) });
+      output += String(err);
+      finish(127);
     });
-    proc.once("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code: timedOut ? null : code, output });
-    });
+    proc.once("close", (code) => finish(code));
   });
 
 export async function preflight(opts: {
@@ -176,14 +184,20 @@ export function defaultEnvDir(): string {
   return join(homedir(), ".config/yimbot/session-env");
 }
 
-// A manifest file that does not exist declares nothing. One that exists but does
-// not parse throws, so a typo blocks launches instead of silently skipping checks.
+export function defaultManifestPath(): string {
+  return fileURLToPath(new URL("../settings/credentials.json", import.meta.url));
+}
+
+// A manifest file that does not exist declares nothing. One that exists but can
+// not be read or parsed throws, so a typo or a permissions problem blocks
+// launches instead of silently skipping every check.
 export function loadManifestFile(path: string): Credential[] {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
-  } catch {
-    return [];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
   }
   return parseManifest(raw);
 }

@@ -47,7 +47,9 @@ import {
   type ReconcileDeps,
   resolveSessionForKey,
   detachedSessionEnv,
+  assertCredentialsOk,
   launchEnvFor,
+  refreshCredentialGate,
   launchSession,
   spawnFixSession,
   returnKeyBindArgs,
@@ -1991,4 +1993,40 @@ test("spawnFixSession does not spawn when a credential is blocked", async () => 
     }) as never,
   );
   assert.equal(spawned, 0);
+});
+
+const blockedAtlas = [{ name: "atlas", env: "ATLAS_TOKEN", hint: "h", detail: "d" }];
+
+test("claimOnce leaves tickets in Todo while a credential is blocked", async () => {
+  const { deps, moved, logs } = claimDeps({ credentialsBlocked: () => blockedAtlas });
+  await claimOnce(freshClaimState(), deps);
+  assert.equal(moved.length, 0);
+  assert.ok(logs.some((l) => l.includes("atlas")));
+});
+
+test("claimOnce claims normally when no credential is blocked", async () => {
+  const { deps, moved } = claimDeps({ credentialsBlocked: () => [] });
+  await claimOnce(freshClaimState(), deps);
+  assert.equal(moved.length, 1);
+});
+
+test("assertCredentialsOk throws while blocked and passes when clear", () => {
+  assert.throws(() => assertCredentialsOk(() => blockedAtlas), /needs credential: atlas/);
+  assert.doesNotThrow(() => assertCredentialsOk(() => []));
+});
+
+test("refreshCredentialGate runs the preflight once per TTL window and exposes the result", async () => {
+  const { deps } = launchDeps({ code: 1 });
+  let runs = 0;
+  const run = async () => {
+    runs++;
+    return { code: 1, output: "nope" };
+  };
+  let now = 1_000_000;
+  const first = await refreshCredentialGate({ ...deps, run }, () => now);
+  await refreshCredentialGate({ ...deps, run }, () => now + 30_000);
+  assert.equal(runs, 1);
+  assert.equal(first.failures[0]!.name, "atlas");
+  await refreshCredentialGate({ ...deps, run }, () => now + 61_000);
+  assert.equal(runs, 2);
 });

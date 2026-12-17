@@ -938,3 +938,19 @@ test("runOwnerConfirm saves state and ends the rollout only when the step ran", 
   assert.equal(await runOwnerConfirm(h.state, h.deps, true, save), false);
   assert.equal(saved, 1);
 });
+
+test("a blocked owner fix spawn keeps the change request queued and does not stop the tick", async () => {
+  const h = harness();
+  await pinged(h);
+  h.verdicts.set("the button is off", "changes");
+  h.reply("owner", "the button is off");
+  let attempts = 0;
+  h.deps.spawnOwnerFix = () => {
+    attempts += 1;
+    throw new Error("needs credential: atlas");
+  };
+  await h.tick();
+  assert.equal(attempts, 1);
+  assert.equal(h.state[String(N)].pendingChanges.length, 1);
+  assert.equal(h.state[String(N)].fixHead, null);
+});

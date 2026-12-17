@@ -1094,6 +1094,8 @@ export type OwnerPing = {
 export type OwnerThread = {
   issueId: string;
   owner: { id: string; displayName: string };
+  // Falls back to the viewer, or the viewer filed it; Linear sends no notification.
+  ownerIsViewer: boolean;
   pings: OwnerPing[];
 };
 
@@ -1162,7 +1164,7 @@ export async function fetchOwnerThread(
     });
   }
   pings.sort((a, b) => a.createdAt - b.createdAt);
-  return { issueId: data.issue.id, owner, pings };
+  return { issueId: data.issue.id, owner, ownerIsViewer: owner.id === data.viewer.id, pings };
 }
 
 // Record "blocked is blocked by blocker". Linear stores this as the blocker

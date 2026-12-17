@@ -937,6 +937,7 @@ test("fetchOwnerThread resolves an active human creator as owner", async () => {
   assert.match(calls[0].query, /comments\(first: 250\)/);
   assert.equal(thread.owner.id, "u1");
   assert.equal(thread.owner.displayName, "dana");
+  assert.equal(thread.ownerIsViewer, false);
   assert.equal(thread.issueId, "uuid-1");
 });
 
@@ -950,6 +951,7 @@ test("fetchOwnerThread falls back to the viewer for a missing, inactive or app c
     const { fetchImpl } = fakeSequence([threadData(creator)]);
     const thread = await fetchOwnerThread("key", "ENG-1", 12, fetchImpl);
     assert.equal(thread.owner.id, viewer.id);
+    assert.equal(thread.ownerIsViewer, true);
   }
 });
 

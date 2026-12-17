@@ -295,7 +295,6 @@ const READY_CLAIM_STATUSES = new Set([
   STATUS.ready_unqueued!.status,
   STATUS.ready_manual!.status,
   STATUS.draft_pr!.status,
-  STATUS.awaiting_owner!.status,
 ]);
 
 export function isReadyClaim(status: string | undefined): boolean {

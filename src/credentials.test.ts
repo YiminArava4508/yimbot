@@ -3,7 +3,16 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { applicable, type Credential, loadSecrets, parseManifest, redact } from "./credentials.ts";
+import {
+  applicable,
+  type CheckRunner,
+  type Credential,
+  defaultCheckRunner,
+  loadSecrets,
+  parseManifest,
+  preflight,
+  redact,
+} from "./credentials.ts";
 
 function storeFile(content: string, mode: number): string {
   const dir = mkdtempSync(join(tmpdir(), "creds-"));
@@ -53,4 +62,90 @@ test("applicable keeps unscoped entries and entries scoped to the repo", () => {
     applicable(list, "acme/api").map((c) => c.name),
     ["open", "mine"],
   );
+});
+
+const atlas: Credential = { name: "atlas", env: "ATLAS_TOKEN", check: "atlas whoami", hint: "add ATLAS_TOKEN" };
+
+function fakeRun(code: number | null, output = ""): CheckRunner & { calls: { cmd: string; env: NodeJS.ProcessEnv; timeoutMs: number }[] } {
+  const calls: { cmd: string; env: NodeJS.ProcessEnv; timeoutMs: number }[] = [];
+  const run = (async (cmd, env, timeoutMs) => {
+    calls.push({ cmd, env, timeoutMs });
+    return { code, output };
+  }) as CheckRunner & { calls: typeof calls };
+  run.calls = calls;
+  return run;
+}
+
+test("preflight passes and returns only the declared vars", async () => {
+  const secretsPath = storeFile("ATLAS_TOKEN=tok_abcdef\nOTHER=zzzz\n", 0o600);
+  const run = fakeRun(0);
+  const result = await preflight({ manifest: [atlas], repo: "acme/api", secretsPath, run });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.env, { ATLAS_TOKEN: "tok_abcdef" });
+  assert.equal(run.calls[0]!.cmd, "atlas whoami");
+  assert.equal(run.calls[0]!.env.ATLAS_TOKEN, "tok_abcdef");
+});
+
+test("preflight uses a 15s timeout by default", async () => {
+  const secretsPath = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o600);
+  const run = fakeRun(0);
+  await preflight({ manifest: [atlas], repo: "acme/api", secretsPath, run });
+  assert.equal(run.calls[0]!.timeoutMs, 15000);
+});
+
+test("preflight fails with the hint and trimmed detail when a check exits non-zero", async () => {
+  const secretsPath = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o600);
+  const result = await preflight({ manifest: [atlas], repo: "acme/api", secretsPath, run: fakeRun(1, "x".repeat(500)) });
+  assert.equal(result.ok, false);
+  assert.equal(result.failures[0]!.name, "atlas");
+  assert.equal(result.failures[0]!.hint, "add ATLAS_TOKEN");
+  assert.equal(result.failures[0]!.detail.length, 200);
+});
+
+test("preflight fails a missing value without running its check", async () => {
+  const secretsPath = storeFile("OTHER=zzzz\n", 0o600);
+  const run = fakeRun(0);
+  const result = await preflight({ manifest: [atlas], repo: "acme/api", secretsPath, run });
+  assert.equal(result.ok, false);
+  assert.match(result.failures[0]!.detail, /not set in /);
+  assert.equal(run.calls.length, 0);
+});
+
+test("preflight redacts a secret echoed by the check", async () => {
+  const secretsPath = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o600);
+  const result = await preflight({ manifest: [atlas], repo: "acme/api", secretsPath, run: fakeRun(1, "bad token tok_abcdef") });
+  assert.equal(result.failures[0]!.detail, "bad token ***");
+});
+
+test("preflight fails every applicable credential when the store mode is loose", async () => {
+  const secretsPath = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o644);
+  const run = fakeRun(0);
+  const result = await preflight({ manifest: [atlas], repo: "acme/api", secretsPath, run });
+  assert.equal(result.ok, false);
+  assert.match(result.failures[0]!.detail, /0600/);
+  assert.equal(run.calls.length, 0);
+});
+
+test("preflight with an empty manifest passes", async () => {
+  const result = await preflight({ manifest: [], repo: "acme/api", secretsPath: "/nonexistent/secrets.env", run: fakeRun(1) });
+  assert.deepEqual(result, { ok: true, failures: [], env: {} });
+});
+
+test("preflight counts a timed-out check (code null) as a failure", async () => {
+  const secretsPath = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o600);
+  const result = await preflight({ manifest: [atlas], repo: "acme/api", secretsPath, run: fakeRun(null) });
+  assert.equal(result.ok, false);
+  assert.match(result.failures[0]!.detail, /timed out/);
+});
+
+test("defaultCheckRunner kills a hanging command at the timeout", async () => {
+  const result = await defaultCheckRunner("sleep 5", {}, 100);
+  assert.equal(result.code, null);
+});
+
+test("defaultCheckRunner returns the exit code and combined output", async () => {
+  const result = await defaultCheckRunner("echo out; echo err 1>&2; exit 3", process.env, 5000);
+  assert.equal(result.code, 3);
+  assert.match(result.output, /out/);
+  assert.match(result.output, /err/);
 });

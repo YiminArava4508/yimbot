@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 
 export type Credential = {
@@ -62,4 +63,90 @@ export function redact(text: string, secrets: string[]): string {
 
 export function applicable(creds: Credential[], repo: string): Credential[] {
   return creds.filter((c) => !c.repos || c.repos.includes(repo));
+}
+
+export type CheckRunner = (
+  cmd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+) => Promise<{ code: number | null; output: string }>;
+
+export type PreflightFailure = { name: string; env: string; hint: string; detail: string };
+export type PreflightResult = { ok: boolean; failures: PreflightFailure[]; env: Record<string, string> };
+
+const DEFAULT_TIMEOUT_MS = 15000;
+const DETAIL_LIMIT = 200;
+
+export const defaultCheckRunner: CheckRunner = (cmd, env, timeoutMs) =>
+  new Promise((resolve) => {
+    const proc = spawn("bash", ["-c", cmd], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let timedOut = false;
+    for (const stream of [proc.stdout, proc.stderr]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk: string) => {
+        output += chunk;
+      });
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-proc.pid!, "SIGKILL");
+      } catch {
+        proc.kill("SIGKILL");
+      }
+    }, timeoutMs);
+    proc.once("error", (err) => {
+      clearTimeout(timer);
+      resolve({ code: 127, output: String(err) });
+    });
+    proc.once("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: timedOut ? null : code, output });
+    });
+  });
+
+export async function preflight(opts: {
+  manifest: Credential[];
+  repo: string;
+  secretsPath: string;
+  run?: CheckRunner;
+  timeoutMs?: number;
+}): Promise<PreflightResult> {
+  const creds = applicable(opts.manifest, opts.repo);
+  if (creds.length === 0) return { ok: true, failures: [], env: {} };
+  const run = opts.run ?? defaultCheckRunner;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const { values, error } = loadSecrets(opts.secretsPath);
+  const secrets = Object.values(values);
+  const fail = (c: Credential, detail: string): PreflightFailure => ({
+    name: c.name,
+    env: c.env,
+    hint: c.hint,
+    detail: redact(detail, secrets).trim().slice(0, DETAIL_LIMIT),
+  });
+
+  const env: Record<string, string> = {};
+  for (const c of creds) {
+    if (values[c.env]) env[c.env] = values[c.env]!;
+  }
+
+  const failures: PreflightFailure[] = [];
+  for (const c of creds) {
+    if (error) {
+      failures.push(fail(c, error));
+      continue;
+    }
+    if (!values[c.env]) {
+      failures.push(fail(c, `${c.env} not set in ${opts.secretsPath}`));
+      continue;
+    }
+    const result = await run(c.check, { ...process.env, ...env }, timeoutMs);
+    if (result.code === null) {
+      failures.push(fail(c, `check timed out after ${Math.round(timeoutMs / 1000)}s`));
+    } else if (result.code !== 0) {
+      failures.push(fail(c, result.output || `check exited ${result.code}`));
+    }
+  }
+  return { ok: failures.length === 0, failures, env };
 }

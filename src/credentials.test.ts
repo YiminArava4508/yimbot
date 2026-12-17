@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   applicable,
   type CheckRunner,
+  credentialProblems,
   type Credential,
   defaultCheckRunner,
   loadSecrets,
@@ -171,4 +172,22 @@ test("repoSlugFromRemote parses ssh and https remotes and rejects junk", () => {
   assert.equal(repoSlugFromRemote("https://github.com/acme/api"), "acme/api");
   assert.equal(repoSlugFromRemote("https://github.com/acme/api.git\n"), "acme/api");
   assert.equal(repoSlugFromRemote("not a remote"), "");
+});
+
+test("credentialProblems is empty when every declared value is present", () => {
+  const secretsPath = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o600);
+  assert.deepEqual(credentialProblems([atlas], "acme/api", secretsPath), []);
+});
+
+test("credentialProblems names a missing value with its hint", () => {
+  const secretsPath = storeFile("OTHER=zzzz\n", 0o600);
+  const problems = credentialProblems([atlas], "acme/api", secretsPath);
+  assert.equal(problems[0]!.name, "atlas");
+  assert.equal(problems[0]!.hint, "add ATLAS_TOKEN");
+});
+
+test("credentialProblems reports a loose store and an empty manifest is clean", () => {
+  const loose = storeFile("ATLAS_TOKEN=tok_abcdef\n", 0o644);
+  assert.match(credentialProblems([atlas], "acme/api", loose)[0]!.detail, /0600/);
+  assert.deepEqual(credentialProblems([], "acme/api", loose), []);
 });

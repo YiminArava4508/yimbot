@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandTilde, isGitRepo as defaultIsGitRepo } from "./settings-model.ts";
+import { credentialProblems, defaultSecretsPath, loadManifestFile, repoSlugOf } from "./credentials.ts";
 
 // --- Prerequisite pre-flight ---------------------------------------------
 // The daemon and new-session.sh shell out to these at runtime; the wizard
@@ -41,6 +42,7 @@ export const PREREQUISITES: Prerequisite[] = [
   { key: "docker", label: "Docker CLI (docker), for repos with a compose stack", severity: "recommended" },
   { key: "docker-running", label: "Docker daemon running", severity: "recommended" },
   { key: "atlas", label: "Atlas (atlas), for repo DB migrations", severity: "recommended" },
+  { key: "credentials", label: "Repo credentials in ~/.config/yimbot/secrets.env", severity: "recommended" },
   { key: "tmux-navigator", label: "tmux vim-tmux-navigator bindings", severity: "recommended" },
   { key: "tmux-status", label: "tmux @feature_status in status line", severity: "recommended" },
 ];
@@ -206,6 +208,17 @@ function dockerRunning(): boolean {
   }
 }
 
+function credentialsSatisfied(): boolean {
+  try {
+    const manifest = loadManifestFile(join(repoRoot, "settings/credentials.json"));
+    const codebase = process.env.CODEBASE_PATH?.trim();
+    const repo = codebase ? repoSlugOf(expandTilde(codebase)) : "";
+    return credentialProblems(manifest, repo, defaultSecretsPath()).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function isSatisfied(pr: Prerequisite): boolean {
   switch (pr.key) {
     case "docker-running":
@@ -224,6 +237,8 @@ export function isSatisfied(pr: Prerequisite): boolean {
       return mcpServers().includes("posthog");
     case "git-identity":
       return gitIdentitySet();
+    case "credentials":
+      return credentialsSatisfied();
     case "tmux-status":
       return tmuxStatusConfigured();
     case "tmux-navigator":
@@ -289,6 +304,8 @@ export function installHint(key: string, pm: PackageManager | null): string {
       return "Run: gh auth login";
     case "gh-scopes":
       return "Run: gh auth refresh -s repo,workflow";
+    case "credentials":
+      return "Add each credential in settings/credentials.json to ~/.config/yimbot/secrets.env as KEY=value, then chmod 600 the file";
     case "git-identity":
       return 'Run: git config --global user.name "<you>" && git config --global user.email "<you@example.com>"';
     case "superpowers":

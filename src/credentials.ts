@@ -200,3 +200,17 @@ export function repoSlugOf(repoPath: string): string {
     return "";
   }
 }
+
+// Presence and store-mode problems only: no check command runs, so it is fast
+// and offline-safe. Setup uses it; launches run the full preflight.
+export function credentialProblems(manifest: Credential[], repo: string, secretsPath: string): PreflightFailure[] {
+  const creds = applicable(manifest, repo);
+  if (creds.length === 0) return [];
+  const { values, error } = loadSecrets(secretsPath);
+  const problems: PreflightFailure[] = [];
+  for (const c of creds) {
+    const detail = error ?? (values[c.env] ? "" : `${c.env} not set in ${secretsPath}`);
+    if (detail) problems.push({ name: c.name, env: c.env, hint: c.hint, detail });
+  }
+  return problems;
+}

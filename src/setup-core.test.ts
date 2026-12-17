@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lstatSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixCommandFor, hostLinks, installHostLink, needsSetup, PREREQUISITES, setupMode } from "./setup-core.ts";
+import { fixCommandFor, hostLinks, installHint, installHostLink, needsSetup, PREREQUISITES, setupMode } from "./setup-core.ts";
 import { tempDir } from "./test-temp.ts";
 
 const binaries = ["git", "tmux", "gh", "node", "pnpm", "claude"];
@@ -142,4 +142,9 @@ test("hostLinks installs the flag-archive check and needs-decision helpers", () 
     assert.ok(link, `${name} host link is present`);
     assert.ok(link.source.endsWith(`/scripts/${name}`));
   }
+});
+
+test("credentials is a recommended prerequisite whose hint points at the secrets file", () => {
+  assert.equal(prereq("credentials").severity, "recommended");
+  assert.match(installHint("credentials", null), /secrets\.env/);
 });

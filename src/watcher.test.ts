@@ -49,7 +49,9 @@ import {
   detachedSessionEnv,
   assertCredentialsOk,
   launchEnvFor,
+  currentCredentialBlock,
   refreshCredentialGate,
+  resetCredentialGate,
   launchSession,
   spawnFixSession,
   returnKeyBindArgs,
@@ -2055,4 +2057,36 @@ test("refreshCredentialGate runs the preflight once per TTL window and exposes t
   assert.equal(first.failures[0]!.name, "atlas");
   await refreshCredentialGate({ ...deps, run }, () => now + 61_000);
   assert.equal(runs, 2);
+});
+
+test("resetCredentialGate makes the next refresh re-run the preflight inside the TTL", async () => {
+  const { deps } = launchDeps({ code: 1 });
+  let runs = 0;
+  const run = async () => {
+    runs++;
+    return { code: 1, output: "nope" };
+  };
+  const now = 5_000_000;
+  await refreshCredentialGate({ ...deps, run }, () => now);
+  resetCredentialGate();
+  await refreshCredentialGate({ ...deps, run }, () => now + 1_000);
+  assert.equal(runs, 2);
+});
+
+test("a preflight already running when the gate is reset does not repopulate it", async () => {
+  const { deps } = launchDeps({ code: 1 });
+  resetCredentialGate();
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  const slow = async () => {
+    await held;
+    return { code: 1, output: "nope" };
+  };
+  const pending = refreshCredentialGate({ ...deps, run: slow }, () => 9_000_000);
+  resetCredentialGate();
+  release();
+  await pending;
+  assert.deepEqual(currentCredentialBlock(), []);
 });

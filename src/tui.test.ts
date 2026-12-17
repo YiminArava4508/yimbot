@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import blessed from "neo-blessed";
 import { TABLE_IDS, isTableId } from "./table-view.ts";
-import { focusMove, DEFAULT_VIEW, bindColumnKeys, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, flagKeys, nextPrIndex, readyTargets, blockedBy, readyFromDetail, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
+import { focusMove, DEFAULT_VIEW, bindColumnKeys, bindCredentialsKey, makeSelectGuard, bindViewKey, headerBoard, nextView, onlyInView, tableSections, viewFocus, viewFocusOrder, latestOnly, bindFlagKey, bindModeKey, hidePanesKeepingFocus, onPaneFocusChange, bindHelpKey, bindPaneNavKeys, bindPaneToggle, bindQuitKeys, bindReadyKey, bindReviewKey, bindSettingsKey, bindSetupKey, setupApplyOutcome, settingsGate, boardLayout, cellWidth, fmtDuration, footerHint, footerLayout, grey, handleOpenPr, handleReadyPress, MANUAL_MERGE_NOTICE, flagKeys, nextPrIndex, readyTargets, blockedBy, readyFromDetail, headerInset, statusLayout, titleLayout, helpLines, modeContent, paneLabel, placeColumns, prActionRefusal, readyRefusal, resolveFocus, rowForAction, styleParentsPane, titleContent, parentRows, returnKey, reachWarnings, screenTerm, statusContent, updateChip, lastUpdateChip, bootNotice, NOTICE_ERROR_TTL_MS } from "./tui.ts";
 import { groupTicketRows } from "./ticket-group.ts";
 import { stepFocus, type Card, type Column } from "./kanban.ts";
 import type { BoardRow } from "./events.ts";
@@ -1410,4 +1410,28 @@ test("readyFromDetail refuses a PR that already merged", async () => {
   });
   await readyFromDetail(r, 364, EXTRA_REPO, () => Promise.reject(new Error("must not queue")), (text) => notices.push(text));
   assert.match(notices[0], /#364 already merged/);
+});
+
+test("bindCredentialsKey opens only when no overlay is open", () => {
+  const handlers: Array<() => void> = [];
+  let keys: string[] = [];
+  const screen = {
+    key: (k: string[], fn: () => void) => {
+      keys = k;
+      handlers.push(fn);
+    },
+  };
+  let open = 0;
+  let overlay = true;
+  bindCredentialsKey(screen, () => overlay, () => open++);
+  assert.deepEqual(keys, ["c"]);
+  handlers[0]();
+  assert.equal(open, 0);
+  overlay = false;
+  handlers[0]();
+  assert.equal(open, 1);
+});
+
+test("helpLines lists the credentials key", () => {
+  assert.ok(helpLines("b").some((l) => l.includes("credentials")));
 });

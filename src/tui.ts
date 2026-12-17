@@ -17,6 +17,7 @@ import { PANE_CHROME_ROWS, PANE_MIN_HEIGHT, QUEUE_MIN_SCREEN_WIDTH, applyOrder, 
 import { makeOrderFetcher, type OrderSourceDeps } from "./review-order.ts";
 import { createTableView } from "./tui-table-view.ts";
 import { openSettings, type SettingsDeps } from "./tui-settings.ts";
+import { openCredentials, type CredentialsDeps } from "./tui-credentials.ts";
 import { openSetup, type SetupDeps } from "./tui-setup.ts";
 import { errMsg } from "./setup-core.ts";
 import type { ApplyResult } from "./settings-apply.ts";
@@ -73,6 +74,7 @@ export function helpLines(key: string): string[] {
     ["m", "toggle supervised/autonomous"],
     ["s", "settings"],
     ["W", "re-run setup"],
+    ["c", "credentials (set tokens and keys)"],
     ["v", "toggle kanban view"],
     [`prefix+${key}`, "return here from a session"],
     ["?", "toggle this help"],
@@ -745,6 +747,18 @@ export function bindSetupKey(
   });
 }
 
+// c opens the credentials prompt, gated like s: a second c while any overlay is
+// open would stack widgets.
+export function bindCredentialsKey(
+  screen: { key: (keys: string[], fn: () => void) => void },
+  isOverlayOpen: () => boolean,
+  open: () => void,
+): void {
+  screen.key(["c"], () => {
+    if (!isOverlayOpen()) open();
+  });
+}
+
 // s and W both restart the daemon, so neither may open while W's apply is
 // still restarting it: two overlapping restarts can orphan a daemon.
 export function settingsGate(isOverlayOpen: () => boolean, isApplying: () => boolean): () => boolean {
@@ -791,6 +805,7 @@ export function runTui(opts: {
   settings: SettingsDeps;
   // The wizard behind W; its finish writes nothing, settings.apply does.
   setupDeps: () => SetupDeps;
+  credentialsDeps: () => CredentialsDeps;
   reviewDeps: (pr: number, key: string, label: string, repo?: string) => ReviewDeps;
   // The watched team's active cycle for the kanban columns.
   fetchBoard: () => Promise<CycleBoard>;
@@ -1086,7 +1101,8 @@ export function runTui(opts: {
   let setupOpen = false;
   // Set while W's apply restarts the daemon, so a second W cannot race it.
   let setupApplying = false;
-  const isOverlayOpen = () => settingsOpen || reviewOpen || helpOpen || setupOpen || detailOpen;
+  let credentialsOpen = false;
+  const isOverlayOpen = () => settingsOpen || reviewOpen || helpOpen || setupOpen || detailOpen || credentialsOpen;
   // Swapped in by bindReviewKey's open below; openReview's getter reports
   // false once the overlay closes, so no reset is needed here.
   let reviewClaudeFocused: () => boolean = () => false;
@@ -1165,6 +1181,16 @@ export function runTui(opts: {
       },
       daemonStopped,
     );
+  });
+
+  bindCredentialsKey(screen, isOverlayOpen, () => {
+    credentialsOpen = true;
+    hidePanes();
+    openCredentials(screen, opts.credentialsDeps(), (changed) => {
+      credentialsOpen = false;
+      if (changed) setNotice("credentials saved, checked on the next launch", NOTICE_TTL_MS);
+      render();
+    });
   });
 
   bindSetupKey(screen, applyBlocked, () => {

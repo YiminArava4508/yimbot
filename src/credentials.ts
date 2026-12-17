@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envOr } from "./env.ts";
 
@@ -57,6 +57,27 @@ export function loadSecrets(path: string): { values: Record<string, string>; err
     values[trimmed.slice(0, eq).trim()] = unquote(trimmed.slice(eq + 1).trim());
   }
   return { values };
+}
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function upsertSecret(path: string, env: string, value: string): void {
+  if (!ENV_NAME.test(env)) throw new Error("invalid env var name");
+  const clean = value.trim();
+  if (!clean) throw new Error("value is empty");
+  if (/[\r\n]/.test(clean)) throw new Error("value must not contain a newline");
+  const lines = existsSync(path) ? readFileSync(path, "utf8").split("\n") : [];
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  const entry = `${env}=${clean}`;
+  const isKey = (l: string) => l.trim().split("=")[0]?.trim() === env && l.includes("=");
+  const at = lines.findIndex(isKey);
+  const next = at < 0 ? [...lines, entry] : lines.flatMap((l, i) => (i === at ? [entry] : isKey(l) ? [] : [l]));
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, `${next.join("\n")}\n`, { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, path);
 }
 
 export function redact(text: string, secrets: string[]): string {
@@ -213,6 +234,13 @@ export function repoSlugOf(repoPath: string): string {
   } catch {
     return "";
   }
+}
+
+export type CredentialRow = { name: string; env: string; hint: string; set: boolean };
+
+export function credentialRows(manifest: Credential[], repo: string, secretsPath: string): CredentialRow[] {
+  const { values } = loadSecrets(secretsPath);
+  return applicable(manifest, repo).map((c) => ({ name: c.name, env: c.env, hint: c.hint, set: Boolean(values[c.env]) }));
 }
 
 // Presence and store-mode problems only: no check command runs, so it is fast

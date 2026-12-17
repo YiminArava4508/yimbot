@@ -724,7 +724,7 @@ Repos often need a login the bot cannot do itself (a migration tool's cloud toke
 a registry key). Declare each one in `settings/credentials.json`:
 
 ```json
-[{ "name": "atlas", "env": "ATLAS_TOKEN", "check": "atlas login --token \"$ATLAS_TOKEN\" >/dev/null && atlas whoami", "hint": "Add ATLAS_TOKEN=<token> to ~/.config/yimbot/secrets.env" }]
+[{ "name": "atlas", "env": "ATLAS_TOKEN", "check": "d=$(mktemp -d) && HOME=\"$d\" ATLAS_NO_UPDATE_NOTIFIER=1 atlas login --token \"$ATLAS_TOKEN\" >/dev/null; rc=$?; rm -rf \"$d\"; exit $rc", "hint": "Add ATLAS_TOKEN=<token> to ~/.config/yimbot/secrets.env and chmod 600 the file" }]
 ```
 
 - **Values:** `KEY=value` lines in `~/.config/yimbot/secrets.env` (override with `YIMBOT_SECRETS_FILE`). The file must be mode 0600 or yimbot refuses to read it.

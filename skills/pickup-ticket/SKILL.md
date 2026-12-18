@@ -63,12 +63,30 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      non-default option does not meet the ticket.
 
 1a. **Size check.** Size the plan on the 1, 2, 3, 5, 8, 13, 21 scale. Skip this step
-   when the ticket has no estimate or a 0 estimate. For `eng-*` tickets, write
-   the reason to a file (the estimate, your planned size, and the evidence: files
-   touched, rough changed LOC) and run
+   when the ticket has no estimate or a 0 estimate. Size by the judgment and
+   risk the work needs, not by file count or LOC:
+   - **Mechanical, repeated edits count once per distinct pattern.** Removing a
+     released feature flag (collapse to the enabled path, delete the flag-off
+     branches, their tests and the code only they used), a rename, or a
+     dead-code sweep is one pattern applied many times. Size it by the number
+     of distinct patterns and the places that need real thought, plus the cost
+     of running the test suites. Deletions are near-free. Hundreds of files of
+     the same edit are not a 5.
+   - **Count what needs judgment:** new behavior, data model or API changes,
+     migrations, security or access-control changes, and anything where
+     reviewers have to read the reasoning, not just the diff.
+   - The estimate came from a human who already knows the shape of the work.
+     Only call it wrong when the plan has real work the ticket did not
+     anticipate. Volume of the shape the ticket already describes doesn't
+     count.
+
+   For `eng-*` tickets, write the reason to a file (the estimate, your planned
+   size, and the evidence: the distinct changes and the risky spots, with files
+   touched and rough changed LOC as context) and run
    `~/reject-ticket.sh <TICKET> <planned-points> - < reason.md`. Exit 0 means
    the ticket was rejected (comment posted, `rejected` label added, ticket moved back to Todo): print one
-   line saying so and **STOP**, write no code. Exit 3 means the plan is within
+   line saying so and **STOP**, write no code. The script tears this session and
+   its worktree down a few seconds later, so don't wait or do anything else. Exit 3 means the plan is within
    tolerance: continue. Any other exit (1, 127 for a missing script, a network
    error) means the check itself failed: print the error and **STOP**, do not
    implement a ticket whose size check did not complete. For `sc-*` tickets, when your planned size is 2 or more

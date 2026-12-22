@@ -1,6 +1,6 @@
 import { filterArchiveReady, freshPrecheckState, type PrecheckResult, type PrecheckState } from "./claim-precheck.ts";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -84,7 +84,7 @@ import { isLinearTracker, loadTrackerState, saveTrackerState, type TrackerShape 
 import { qaOnce, type QaDeps } from "./qa.ts";
 import { freshPreviewState, type PreviewDeps, previewOnce } from "./preview.ts";
 import { hasOwnerPing, holdsOwnerFix, isReaped, OWNER_CONFIRM_LABEL, type OwnerConfirmDeps, runOwnerConfirm } from "./owner-confirm.ts";
-import { loadOwnerConfirmState, ownerConfirmStatePath, saveOwnerConfirmState } from "./owner-confirm-state.ts";
+import { loadOwnerConfirmState, saveOwnerConfirmState } from "./owner-confirm-state.ts";
 import { buildOwnerReplyPrompt, parseOwnerReplyVerdict } from "./owner-reply.ts";
 import { runHeadless, withoutApiKey } from "./headless.ts";
 import { envOr, codebasePath } from "./env.ts";
@@ -2252,8 +2252,6 @@ export function startWatcher(config: WatcherConfig): () => void {
     return { ...k, repo, prTitle: prTitleByNumber.get(n) };
   };
   // Loaded before the ready step, which holds a pinged PR until its owner confirms.
-  // No state file yet means the step's first run: PRs already open are exempt.
-  let ownerRollout = !existsSync(ownerConfirmStatePath());
   const ownerState = loadOwnerConfirmState();
   const readyDeps: PrReadyDeps | null = config.ready && {
     ...config.ready,
@@ -2646,7 +2644,7 @@ export function startWatcher(config: WatcherConfig): () => void {
       if (readyDeps) await readyOnce(readyState, readyDeps);
       if (previewDeps) await previewOnce(previewState, previewDeps);
       if (ownerDeps) {
-        ownerRollout = await runOwnerConfirm(ownerState, ownerDeps, ownerRollout, () => saveOwnerConfirmState(ownerState));
+        await runOwnerConfirm(ownerState, ownerDeps, () => saveOwnerConfirmState(ownerState));
       }
       // Refine runs right before claim so an estimate that lands this tick is
       // visible to the claim query on the next one, never mid-selection.

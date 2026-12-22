@@ -169,8 +169,9 @@ flowchart TD
   that cannot use one with the reason; `~/preview-slots.sh <pr>` checks one PR.
   *(optional; settings: `AUTO_PREVIEW`, on by default; `PREVIEW_LABEL`, defaults
   to `preview`; `PREVIEW_CAP`, defaults to 10)*
-- **Owner confirmation:** when a draft gemini PR's feature environment is live,
-  yimbot pings the ticket's creator on Linear with the preview link (the row
+- **Owner confirmation:** when a draft gemini PR the session labeled
+  `owner-gate` has a live feature environment and a passing preview walk (or
+  none after 30 minutes live), yimbot pings the ticket's creator on Linear with the preview link (the row
   shows `awaiting owner`). A thumbs up or an approving reply adds the
   `owner-confirmed` label, marks the PR ready, and moves the ticket to Review.
   Each reply is classified as approve, changes, or neither, and the newest
@@ -178,15 +179,18 @@ flowchart TD
   owner feedback`) that pushes and pings again; a fix that pushes nothing
   flags the row. Neither raises the board flag so you can answer, and a later
   approve or changes reply clears it. With no answer it reminds the owner
-  every 24 hours. Only Linear tickets are gated (Shortcut tickets have no
-  thread to ping on), and PRs already open the first time the step runs are
-  never pinged. The daemon writes `on` or
+  every 24 hours. A reply the classifier fails on three times is treated as
+  a question. Only Linear tickets are gated (Shortcut tickets have no
+  thread to ping on). A ticket you filed yourself also flags the row, since
+  Linear does not notify a self-mention, and a deleted ping is reposted with a
+  flag. A PR whose body records `UAT: failed` is never confirmed. The daemon writes `on` or
   `off` to the `owner-confirm` file next to the events log at startup, so
   sessions know whether to wait for the owner. In
   supervised mode your `r` key can still queue an unconfirmed PR (its row shows
   `awaiting owner`). If the
   environment is reaped while waiting (`env reaped, retrying`), it asks for a
-  new slot after 24 hours, doubling each retry up to 7 days. The ready step
+  new slot after 24 hours, doubling each retry up to 7 days. An approved PR
+  gives its slot back on purpose, so that never counts as a reap. The ready step
   holds `ready-to-merge` until the PR is confirmed. *(optional; settings:
   `AUTO_OWNER_CONFIRM`, on by default, needs the preview step;
   `OWNER_REMINDER_HOURS`, defaults to 24)*

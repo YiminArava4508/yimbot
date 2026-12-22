@@ -73,19 +73,13 @@ test("an entry with a wrong field type is dropped and valid siblings survive", (
     "9": bad({ pingSha: 5 }),
     "10": bad({ fixHead: 5 }),
     "11": null,
-    "12": bad({ exempt: "yes" }),
   });
   assert.deepEqual(parseOwnerConfirmState(raw), { "1": full });
 });
 
-test("an exempt entry round-trips, and a missing exempt stays absent", () => {
-  withTempEventsLog(() => {
-    const state = { "7": { ...full, exempt: true }, "8": full };
-    saveOwnerConfirmState(state);
-    const loaded = loadOwnerConfirmState();
-    assert.deepEqual(loaded, state);
-    assert.equal("exempt" in loaded["8"], false);
-  });
+test("fields from older versions (exempt, missedTicks) load and are dropped", () => {
+  const raw = JSON.stringify({ "7": { ...full, exempt: true, missedTicks: 2 } });
+  assert.deepEqual(parseOwnerConfirmState(raw), { "7": full });
 });
 
 test("the status file next to the events log says on or off", () => {

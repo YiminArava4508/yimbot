@@ -16,12 +16,12 @@ export type OwnerEntry = {
   liveSince: { sha: string; at: number } | null;
   reap: { retries: number; nextAt: number; head: string } | null;
   confirmDone: boolean;
-  // Open when the step first ran: never pinged and never gated.
-  exempt?: boolean;
   // The owner's approving reply was read; only the confirm steps remain.
   approved?: boolean;
-  // Consecutive ticks the PR was missing from the open list.
-  missedTicks?: number;
+  // A missing ping was reposted once; cleared when a ping shows up again.
+  pingReposted?: boolean;
+  // Failed classifier calls per owner reply id, cleared once it is read.
+  classifyFailures?: Record<string, number>;
 };
 
 export type OwnerConfirmState = Record<string, OwnerEntry>;
@@ -74,6 +74,10 @@ function parseReap(value: unknown): OwnerEntry["reap"] | undefined {
   return { retries: value.retries, nextAt: value.nextAt, head: value.head };
 }
 
+function isFailureCounts(value: unknown): value is Record<string, number> {
+  return isRecord(value) && Object.values(value).every(isNumber);
+}
+
 function parseEntry(value: unknown): OwnerEntry | null {
   if (!isRecord(value)) return null;
   if (typeof value.identifier !== "string") return null;
@@ -81,9 +85,9 @@ function parseEntry(value: unknown): OwnerEntry | null {
   if (!isNumber(value.lastNudgeAt)) return null;
   if (!isStringArray(value.classified) || !isStringArray(value.pendingChanges)) return null;
   if (typeof value.confirmDone !== "boolean") return null;
-  if (value.exempt !== undefined && typeof value.exempt !== "boolean") return null;
   if (value.approved !== undefined && typeof value.approved !== "boolean") return null;
-  if (value.missedTicks !== undefined && !isNumber(value.missedTicks)) return null;
+  if (value.pingReposted !== undefined && typeof value.pingReposted !== "boolean") return null;
+  if (value.classifyFailures !== undefined && !isFailureCounts(value.classifyFailures)) return null;
   const liveSince = parseLiveSince(value.liveSince);
   const reap = parseReap(value.reap);
   if (liveSince === undefined || reap === undefined) return null;
@@ -98,9 +102,9 @@ function parseEntry(value: unknown): OwnerEntry | null {
     reap,
     confirmDone: value.confirmDone,
   };
-  if (value.exempt !== undefined) entry.exempt = value.exempt;
   if (value.approved !== undefined) entry.approved = value.approved;
-  if (value.missedTicks !== undefined) entry.missedTicks = value.missedTicks;
+  if (value.pingReposted !== undefined) entry.pingReposted = value.pingReposted;
+  if (value.classifyFailures !== undefined) entry.classifyFailures = value.classifyFailures;
   return entry;
 }
 

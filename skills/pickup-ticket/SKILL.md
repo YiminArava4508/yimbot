@@ -155,7 +155,9 @@ this flow: invoke the `archive-flag-ticket` skill now and follow it instead.
      `EVENTS_LOG` or a missing file means off), the ticket is a Linear
      `eng-*` ticket (never a Shortcut `sc-*` one), and
      `~/preview-slots.sh <pr>` exits 0. If the script exits with anything
-     other than 0 or 3, run it once more and use that result. A gated PR
+     other than 0 or 3, run it once more and use that result. Label a gated
+     PR right away with `gh pr edit <pr> --add-label owner-gate`: the daemon
+     only waits on the owner for PRs carrying it. A gated PR
      stays a draft: do not move a gated ticket to Review. The daemon moves
      it when the ticket's owner confirms the preview. A PR that is not gated
      follows the mode rule: unless UAT failed, move the ticket to Review as
